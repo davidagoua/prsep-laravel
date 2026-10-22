@@ -120,3 +120,8 @@ test("le profil ne permet pas de modifier l'e-mail", function () {
         ->phone->toBe('0700000000')
         ->email->toBe($user->email);
 });
+
+test('les composants admin refusent les autres rôles, même appelés directement', function (string $component) {
+    $this->actingAs(userWithRole(Role::Coordination));
+    Volt::test($component)->assertForbidden();
+})->with(['admin.users', 'admin.directions', 'admin.exercices', 'admin.circuits']);

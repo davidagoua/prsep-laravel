@@ -52,6 +52,10 @@ services:
     <<: *php
     command: php artisan queue:work --tries=3 --timeout=300
 
+  scheduler:
+    <<: *php
+    command: php artisan schedule:work
+
   reverb:
     <<: *php
     command: php artisan reverb:start --host=0.0.0.0 --port=8080

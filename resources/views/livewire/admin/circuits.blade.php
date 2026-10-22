@@ -1,5 +1,6 @@
 <?php
 
+use App\Livewire\Concerns\AdminOnly;
 use App\Enums\Role;
 use App\Enums\StepScope;
 use App\Enums\TdrState;
@@ -15,6 +16,7 @@ use Livewire\Attributes\Title;
 use Livewire\Volt\Component;
 
 new #[Title('Circuits de validation')] class extends Component {
+    use AdminOnly;
     public ?string $editing = null;
     public string $name = '';
     /** @var list<array{label: string, role: string, scope: string, gives_opinion: bool}> */

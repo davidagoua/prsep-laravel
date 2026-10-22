@@ -45,6 +45,14 @@ Il n'y a pas d'inscription libre : l'administrateur crée les comptes et l'utili
 php artisan test
 ```
 
+Par défaut sur SQLite en mémoire (rapide). La CI GitHub les exécute sur PostgreSQL/PostGIS, comme en production ; pour faire de même en local (base `sigpro_test` à créer une fois dans le conteneur `postgis`) :
+
+```bash
+DB_CONNECTION=pgsql DB_HOST=127.0.0.1 DB_PORT=5433 DB_DATABASE=sigpro_test DB_USERNAME=sigpro DB_PASSWORD=secret php artisan test
+```
+
+Les tests d'import utilisent aussi les vrais fichiers PTBA du projet Django (`tests/fixtures/django`).
+
 ## Lot 0 — contenu livré
 
 - Authentification en français, sans inscription ; comptes désactivables (déconnexion immédiate).
@@ -109,4 +117,5 @@ php artisan test
 
 - **Tableau de bord** (direction exécutive, coordination, lecteurs) : budget planifié, taux d'engagement et de décaissement, délai moyen de validation des TDR, points d'attention (TDR en attente depuis plus de 5 jours, activités démarrées sans TDR approuvé, rapports non remis, activités sans direction), exécution par composante ou domaine, TDR par état et par étape, rapports, parc, tableau par direction.
 - **Production** : image `docker/php/Dockerfile.prod` (nginx + PHP-FPM, migrations et caches au démarrage), `docker-compose.prod.yaml` avec Caddy (HTTPS automatique pour l'application, Collabora et GeoServer), `.env.production.example`, HTTPS forcé et proxies de confiance. Guide : [docs/deploiement.md](docs/deploiement.md).
-- **CI GitHub** : tests Pest (`php artisan test`) et contrôle du style (`pint --test`).
+- **CI GitHub** : tests Pest sur PostgreSQL/PostGIS et contrôle du style (`pint --test`).
+- **Tâches planifiées** (service `scheduler`) : relance quotidienne par e-mail de ce qui attend chaque utilisateur dans « À traiter », nettoyage des imports abandonnés. Détails dans [docs/deploiement.md](docs/deploiement.md).

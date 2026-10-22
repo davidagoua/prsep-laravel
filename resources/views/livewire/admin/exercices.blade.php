@@ -1,5 +1,6 @@
 <?php
 
+use App\Livewire\Concerns\AdminOnly;
 use App\Enums\ExerciceStatus;
 use App\Models\Exercice;
 use Flux\Flux;
@@ -10,6 +11,7 @@ use Livewire\Attributes\Title;
 use Livewire\Volt\Component;
 
 new #[Title('Exercices')] class extends Component {
+    use AdminOnly;
     public ?int $editingId = null;
     public ?int $year = null;
     public string $label = '';

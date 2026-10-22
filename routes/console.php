@@ -1,8 +1,14 @@
 <?php
 
-use Illuminate\Foundation\Inspiring;
-use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Schedule;
 
-Artisan::command('inspire', function () {
-    $this->comment(Inspiring::quote());
-})->purpose('Display an inspiring quote')->hourly();
+// Tâches planifiées : le service `scheduler` exécute `php artisan schedule:work`.
+// Heure d'Abidjan (UTC+0, sans heure d'été).
+
+Schedule::command('sigpro:relances')
+    ->weekdays()->at('07:30')->timezone('Africa/Abidjan')
+    ->withoutOverlapping();
+
+Schedule::command('sigpro:purger-imports')->dailyAt('02:00')->timezone('Africa/Abidjan');
+
+Schedule::command('queue:prune-failed', ['--hours' => 24 * 30])->weekly();

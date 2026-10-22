@@ -1,7 +1,7 @@
 # Déploiement de SIGPRO en production
 
 Ce guide installe SIGPRO sur un serveur Linux avec Docker : application (nginx + PHP-FPM), worker de files,
-Reverb (temps réel), PostgreSQL/PostGIS, Redis, Collabora Online, GeoServer et Caddy (HTTPS automatique).
+planificateur de tâches, Reverb (temps réel), PostgreSQL/PostGIS, Redis, Collabora Online, GeoServer et Caddy (HTTPS automatique).
 
 ## 1. Prérequis
 
@@ -70,7 +70,19 @@ docker compose -f docker-compose.prod.yaml --env-file .env build app
 docker compose -f docker-compose.prod.yaml --env-file .env up -d
 ```
 
-Les migrations s'appliquent au redémarrage du conteneur `app` ; `queue` et `reverb` redémarrent avec la nouvelle image.
+Les migrations s'appliquent au redémarrage du conteneur `app` ; `queue`, `scheduler` et `reverb` redémarrent avec la nouvelle image.
+
+### Tâches planifiées
+
+Le service `scheduler` exécute `php artisan schedule:work` (heure d'Abidjan) :
+
+| Tâche | Fréquence | Rôle |
+|---|---|---|
+| `sigpro:relances` | jours ouvrés, 7 h 30 | e-mail récapitulatif à chaque utilisateur qui a des TDR ou rapports à valider ou à corriger, des rapports à remettre ou des alertes du parc |
+| `sigpro:purger-imports` | chaque nuit, 2 h | annule les analyses d'import abandonnées depuis plus de 2 jours et supprime les fichiers intermédiaires |
+| `queue:prune-failed` | chaque semaine | supprime les tâches en échec de plus de 30 jours |
+
+Contrôles : `docker compose -f docker-compose.prod.yaml exec app php artisan schedule:list` ; `php artisan sigpro:relances --dry-run` liste les destinataires sans rien envoyer.
 
 ## 6. Sauvegardes
 
@@ -92,7 +104,7 @@ docker run --rm -v sigpro-prod_app-storage:/data -v "$PWD/backups":/backups alpi
 |---|---|
 | Application | `https://sigpro.domaine.ci/up` doit répondre 200 |
 | Conteneurs | `docker compose -f docker-compose.prod.yaml ps` (tous `healthy` ou `running`) |
-| Journaux | `docker compose -f docker-compose.prod.yaml logs -f app queue reverb` |
+| Journaux | `docker compose -f docker-compose.prod.yaml logs -f app queue scheduler reverb` |
 | Collabora | `https://collabora.domaine.ci/hosting/discovery` |
 | Temps réel | la cloche de notification se met à jour sans recharger la page |
 | E-mails | créer un utilisateur de test : l'invitation doit arriver |

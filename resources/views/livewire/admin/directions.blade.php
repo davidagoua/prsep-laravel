@@ -1,5 +1,6 @@
 <?php
 
+use App\Livewire\Concerns\AdminOnly;
 use App\Models\Direction;
 use Flux\Flux;
 use Illuminate\Validation\Rule;
@@ -9,6 +10,7 @@ use Livewire\Attributes\Url;
 use Livewire\Volt\Component;
 
 new #[Title('Directions')] class extends Component {
+    use AdminOnly;
     #[Url(as: 'q')]
     public string $search = '';
 

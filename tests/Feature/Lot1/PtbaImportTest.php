@@ -65,14 +65,14 @@ describe('modèle SIGPRO', function () {
         expect($a1->direction_id)->toBe($this->dspa->id)
             ->and($a1->parent)->toBeInstanceOf(ProjectIndicator::class)
             ->and($a1->parent->isIld())->toBeTrue()
-            ->and($a1->budgetLines()->sum('amount'))->toBe(1_300_000)
+            ->and((int) $a1->budgetLines()->sum('amount'))->toBe(1_300_000)
             ->and(Activity::where('code', 'A2')->first()->parent->type)->toBe(ProjectIndicator::HORS_ILD);
 
         $stats = $importer->import($this->analyzer->analyze(PtbaFixtures::sigproProjet(['A1' => ['quantity' => 20]]), $this->exercice), $this->exercice);
 
         expect($stats)->toMatchArray(['created' => 0, 'updated' => 2])
             ->and(Activity::count())->toBe(2)
-            ->and($a1->fresh()->budgetLines()->sum('amount'))->toBe(20 * 2 * 50000 + 300000);
+            ->and((int) $a1->fresh()->budgetLines()->sum('amount'))->toBe(20 * 2 * 50000 + 300000);
     });
 });
 

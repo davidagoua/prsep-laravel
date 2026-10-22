@@ -73,6 +73,8 @@ class ParsedPtba
     /** @param  array<string, mixed>  $line */
     public function line(string $activityKey, array $line): void
     {
+        // Coût unitaire arrondi au franc dès la lecture, comme en base : l'aperçu et l'import calculent les mêmes montants.
+        $line['unit_cost'] = (int) round($line['unit_cost'] ?? 0);
         $this->activities[$activityKey]['lines'][] = $line;
     }
 

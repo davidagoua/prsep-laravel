@@ -75,7 +75,7 @@ test('le point focal modifie le budget de son activité, pas celui des autres', 
         ->assertHasNoErrors()
         ->assertDispatched('budget-updated');
 
-    expect($own->budgetLines()->sum('amount'))->toBe(600_000 + 150_000);
+    expect((int) $own->budgetLines()->sum('amount'))->toBe(600_000 + 150_000);
 
     Volt::test('activities.budget', ['activityId' => $other->id])->call('create')->assertForbidden();
 });

@@ -1,5 +1,6 @@
 <?php
 
+use App\Livewire\Concerns\AdminOnly;
 use App\Enums\Role;
 use App\Models\Direction;
 use App\Models\User;
@@ -14,7 +15,7 @@ use Livewire\Volt\Component;
 use Livewire\WithPagination;
 
 new #[Title('Utilisateurs')] class extends Component {
-    use WithPagination;
+    use AdminOnly, WithPagination;
 
     #[Url(as: 'q')]
     public string $search = '';
