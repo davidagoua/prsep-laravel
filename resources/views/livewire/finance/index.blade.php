@@ -93,6 +93,9 @@ new #[Title('Suivi financier')] class extends Component {
         <div class="flex flex-wrap gap-2">
             <flux:button icon="arrow-down-tray" :href="route('finance.export', ['volet' => $volet] + array_filter($this->filters()))">Exporter (Excel)</flux:button>
             <flux:button icon="document-duplicate" :href="route('finance.drf')" wire:navigate>DRF</flux:button>
+            @can('manage-finance')
+                <livewire:finance.carry-over />
+            @endcan
         </div>
     </div>
 

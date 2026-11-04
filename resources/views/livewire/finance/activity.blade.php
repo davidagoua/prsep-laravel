@@ -39,7 +39,8 @@ new class extends Component {
     #[Computed]
     public function engagements()
     {
-        return $this->activity->engagements()->where('exercice_id', $this->activity->exercice_id)->withSum('payments', 'amount')->get();
+        return $this->activity->engagements()->where('exercice_id', $this->activity->exercice_id)
+            ->with(['carriedFrom.exercice:id,label', 'carriedTo.exercice:id,label'])->withSum('payments', 'amount')->get();
     }
 
     #[Computed]
@@ -224,6 +225,12 @@ new class extends Component {
                         <div class="min-w-0 flex-1">
                             <div class="truncate font-medium">{{ $e->label ?: ($e->supplier ?: 'Engagement') }}</div>
                             <div class="text-xs text-zinc-500">{{ $e->engaged_on->format('d/m/Y') }}{{ $e->reference ? ' · '.$e->reference : '' }}{{ $e->supplier && $e->label ? ' · '.$e->supplier : '' }}</div>
+                            @if ($e->carriedFrom)
+                                <flux:badge size="sm" color="sky" class="mt-1">Reporté de l'{{ $e->carriedFrom->exercice->label }}</flux:badge>
+                            @endif
+                            @if ($e->carried_amount)
+                                <flux:badge size="sm" color="zinc" class="mt-1">{{ number_format($e->carried_amount, 0, ',', ' ') }} reportés sur l'{{ $e->carriedTo->first()?->exercice->label }}</flux:badge>
+                            @endif
                         </div>
                         <div class="text-end">
                             <div class="font-medium tabular-nums">{{ number_format($e->amount, 0, ',', ' ') }}</div>
@@ -255,7 +262,7 @@ new class extends Component {
                             <div class="flex flex-wrap items-center gap-1 text-xs text-zinc-500">
                                 {{ $p->paid_on->format('d/m/Y') }}{{ $p->reference ? ' · '.$p->reference : '' }}
                                 @if ($p->drf)
-                                    <flux:badge size="sm" :color="$p->drf->status->color()">{{ $p->drf->number }}</flux:badge>
+                                    <flux:badge size="sm" :color="$p->drf->status->color()">{{ $p->drf->name() }}</flux:badge>
                                 @else
                                     <flux:badge size="sm" color="zinc" variant="outline">Hors DRF</flux:badge>
                                 @endif

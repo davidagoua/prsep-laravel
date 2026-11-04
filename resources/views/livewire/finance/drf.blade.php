@@ -5,7 +5,6 @@ use App\Finance\FinanceException;
 use App\Finance\FinanceService;
 use App\Models\Drf;
 use App\Models\Payment;
-use App\Support\CurrentExercice;
 use Flux\Flux;
 use Illuminate\Auth\Access\AuthorizationException;
 use Livewire\Attributes\Computed;
@@ -17,7 +16,7 @@ new #[Title('Demandes de remboursement de fonds')] class extends Component {
     #[Url(as: 'drf')]
     public ?int $selectedId = null;
 
-    public string $number = '';
+    public ?int $number = null;
     public string $date = '';
     public string $label = '';
 
@@ -32,33 +31,26 @@ new #[Title('Demandes de remboursement de fonds')] class extends Component {
         $this->selectedId ??= $this->drfs->first()?->id;
     }
 
-    #[Computed]
-    public function exercice()
-    {
-        return app(CurrentExercice::class)->get();
-    }
-
+    /** Toutes les DRF du projet : la numérotation ne recommence pas à chaque exercice. */
     #[Computed]
     public function drfs()
     {
-        return Drf::where('exercice_id', $this->exercice->id)
-            ->withSum('payments', 'amount')->withCount('payments')
-            ->orderByDesc('date')->orderByDesc('id')->get();
+        return Drf::withSum('payments', 'amount')->withCount('payments')->orderByDesc('number')->get();
     }
 
     #[Computed]
     public function selected(): ?Drf
     {
         return $this->selectedId
-            ? Drf::where('exercice_id', $this->exercice->id)->with(['payments.activity.direction', 'payments.engagement'])->find($this->selectedId)
+            ? Drf::with(['payments.activity.direction', 'payments.activity.exercice:id,year', 'payments.engagement'])->find($this->selectedId)
             : null;
     }
 
     #[Computed]
     public function unassigned()
     {
-        return Payment::where('exercice_id', $this->exercice->id)->whereNull('drf_id')
-            ->with('activity:id,code,label')->orderBy('paid_on')->get();
+        return Payment::whereNull('drf_id')
+            ->with(['activity:id,code,label,exercice_id', 'activity.exercice:id,year'])->orderBy('paid_on')->get();
     }
 
     public function select(int $id): void
@@ -69,7 +61,7 @@ new #[Title('Demandes de remboursement de fonds')] class extends Component {
 
     public function newDrf(): void
     {
-        $this->number = Drf::nextNumber($this->exercice);
+        $this->number = Drf::nextNumber();
         $this->date = today()->toDateString();
         $this->label = '';
         $this->resetValidation();
@@ -79,13 +71,13 @@ new #[Title('Demandes de remboursement de fonds')] class extends Component {
     public function create(FinanceService $finance): void
     {
         $this->validate([
-            'number' => ['required', 'string', 'max:50'],
+            'number' => ['required', 'integer', 'min:1'],
             'date' => ['required', 'date'],
             'label' => ['nullable', 'string', 'max:255'],
         ], attributes: ['number' => 'numéro']);
 
         $this->run(function () use ($finance) {
-            $drf = $finance->createDrf($this->exercice, auth()->user(), trim($this->number), $this->date, $this->label ?: null);
+            $drf = $finance->createDrf(auth()->user(), (int) $this->number, $this->date, $this->label ?: null);
             $this->selectedId = $drf->id;
         }, 'DRF créée. Ajoutez-y les paiements à faire rembourser.', 'drf-form');
     }
@@ -174,10 +166,13 @@ new #[Title('Demandes de remboursement de fonds')] class extends Component {
                 <flux:breadcrumbs.item>DRF</flux:breadcrumbs.item>
             </flux:breadcrumbs>
             <flux:heading size="xl" level="1">Demandes de remboursement de fonds</flux:heading>
-            <flux:text class="mt-1">Regroupez les paiements de l'{{ $this->exercice->label }} à faire rembourser, puis suivez la demande jusqu'au remboursement.</flux:text>
+            <flux:text class="mt-1">Regroupez les paiements à faire rembourser, puis suivez la demande jusqu'au remboursement. Les DRF sont numérotées en continu sur toute la durée du projet.</flux:text>
         </div>
         @can('manage-finance')
-            <flux:button variant="primary" icon="plus" wire:click="newDrf">Nouvelle DRF</flux:button>
+            <div class="flex flex-wrap gap-2">
+                <flux:button icon="arrow-up-tray" :href="route('finance.drf-import')" wire:navigate>Importer un suivi DRF</flux:button>
+                <flux:button variant="primary" icon="plus" wire:click="newDrf">Nouvelle DRF</flux:button>
+            </div>
         @endcan
     </div>
 
@@ -198,7 +193,7 @@ new #[Title('Demandes de remboursement de fonds')] class extends Component {
                     'border-zinc-200 bg-white hover:border-prseb-navy-300 dark:border-zinc-700 dark:bg-zinc-800' => $drf->id !== $selectedId,
                 ])>
                     <div class="flex items-center justify-between gap-2">
-                        <span class="font-semibold">{{ $drf->number }}</span>
+                        <span class="font-semibold">{{ $drf->name() }}</span>
                         <flux:badge size="sm" :color="$drf->status->color()">{{ $drf->status->label() }}</flux:badge>
                     </div>
                     <div class="mt-1 flex justify-between text-sm text-zinc-500 dark:text-zinc-400">
@@ -208,7 +203,7 @@ new #[Title('Demandes de remboursement de fonds')] class extends Component {
                 </button>
             @empty
                 <div class="rounded-lg border border-dashed border-zinc-300 px-4 py-10 text-center dark:border-zinc-600">
-                    <flux:text>Aucune DRF pour cet exercice.</flux:text>
+                    <flux:text>Aucune DRF pour le moment.</flux:text>
                 </div>
             @endforelse
         </div>
@@ -219,7 +214,7 @@ new #[Title('Demandes de remboursement de fonds')] class extends Component {
                     <div class="flex flex-wrap items-start justify-between gap-3">
                         <div>
                             <div class="flex items-center gap-2">
-                                <flux:heading size="lg">{{ $drf->number }}</flux:heading>
+                                <flux:heading size="lg">{{ $drf->name() }}</flux:heading>
                                 <flux:badge :color="$drf->status->color()">{{ $drf->status->label() }}</flux:badge>
                             </div>
                             <flux:text size="sm">
@@ -246,8 +241,8 @@ new #[Title('Demandes de remboursement de fonds')] class extends Component {
                             @if ($drf->isEditable())
                                 <flux:button size="sm" icon="plus" wire:click="openAttach" :disabled="$this->unassigned->isEmpty()">Ajouter des paiements</flux:button>
                                 <flux:button size="sm" variant="primary" icon="paper-airplane" wire:click="submit"
-                                    wire:confirm="Soumettre la DRF {{ $drf->number }} ? Ses paiements ne pourront plus être modifiés.">Soumettre</flux:button>
-                                <flux:button size="sm" variant="ghost" icon="trash" wire:click="delete" wire:confirm="Supprimer la DRF {{ $drf->number }} ?">Supprimer</flux:button>
+                                    wire:confirm="Soumettre la {{ $drf->name() }} ? Ses paiements ne pourront plus être modifiés.">Soumettre</flux:button>
+                                <flux:button size="sm" variant="ghost" icon="trash" wire:click="delete" wire:confirm="Supprimer la {{ $drf->name() }} ?">Supprimer</flux:button>
                             @elseif ($drf->status === DrfStatus::Soumise)
                                 <flux:button size="sm" variant="primary" icon="check" wire:click="openReimburse">Marquer remboursée</flux:button>
                                 <flux:modal.trigger name="drf-reject">
@@ -276,7 +271,7 @@ new #[Title('Demandes de remboursement de fonds')] class extends Component {
                                                 <span class="font-mono text-xs text-zinc-500">{{ $payment->activity->code }}</span>
                                                 <span class="line-clamp-1">{{ $payment->activity->label }}</span>
                                             </a>
-                                            <div class="text-xs text-zinc-500">{{ $payment->activity->direction?->code }}{{ $payment->label ? ' · '.$payment->label : '' }}</div>
+                                            <div class="text-xs text-zinc-500">{{ $payment->activity->direction?->code }} · PTBA {{ $payment->activity->exercice->year }}{{ $payment->label ? ' · '.$payment->label : '' }}</div>
                                         </td>
                                         <td class="py-2 pe-3 whitespace-nowrap">{{ $payment->paid_on->format('d/m/Y') }}</td>
                                         <td class="py-2 pe-3 whitespace-nowrap">{{ $payment->reference ?? '—' }}</td>
@@ -304,7 +299,7 @@ new #[Title('Demandes de remboursement de fonds')] class extends Component {
         <form wire:submit="create" class="space-y-4">
             <flux:heading size="lg">Nouvelle DRF</flux:heading>
             <div class="grid gap-4 sm:grid-cols-2">
-                <flux:input wire:model="number" label="Numéro" required />
+                <flux:input wire:model="number" type="number" min="1" label="Numéro" prefix="DRF" required />
                 <flux:input wire:model="date" type="date" label="Date" required />
             </div>
             <flux:input wire:model="label" label="Objet" placeholder="Ex. DRF n°3 — dépenses du 1er trimestre" />
@@ -318,7 +313,7 @@ new #[Title('Demandes de remboursement de fonds')] class extends Component {
     <flux:modal name="drf-attach" class="w-full max-w-2xl">
         <form wire:submit="attach" class="space-y-4">
             <flux:heading size="lg">Ajouter des paiements</flux:heading>
-            <flux:text size="sm">Paiements de l'exercice qui ne sont dans aucune DRF.</flux:text>
+            <flux:text size="sm">Paiements qui ne sont dans aucune DRF, tous exercices confondus.</flux:text>
             <div class="max-h-96 overflow-y-auto rounded-lg border border-zinc-200 dark:border-zinc-700">
                 <flux:checkbox.group wire:model="toAttach">
                     @foreach ($this->unassigned as $payment)
@@ -326,7 +321,7 @@ new #[Title('Demandes de remboursement de fonds')] class extends Component {
                             <flux:checkbox :value="(string) $payment->id" />
                             <span class="min-w-0 flex-1">
                                 <span class="block truncate">{{ $payment->activity->code }} {{ $payment->activity->label }}</span>
-                                <span class="text-xs text-zinc-500">{{ $payment->paid_on->format('d/m/Y') }}{{ $payment->reference ? ' · '.$payment->reference : '' }}</span>
+                                <span class="text-xs text-zinc-500">PTBA {{ $payment->activity->exercice->year }} · {{ $payment->paid_on->format('d/m/Y') }}{{ $payment->reference ? ' · '.$payment->reference : '' }}</span>
                             </span>
                             <span class="font-medium tabular-nums">{{ number_format($payment->amount, 0, ',', ' ') }}</span>
                         </label>

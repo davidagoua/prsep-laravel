@@ -6,15 +6,17 @@ use App\Enums\DrfStatus;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Demande de remboursement de fonds : regroupe des paiements à faire rembourser par le bailleur.
+ * Numérotée en continu sur le projet ; ses paiements peuvent venir de plusieurs exercices.
  */
 class Drf extends Model
 {
     protected $table = 'drfs';
 
-    protected $fillable = ['exercice_id', 'number', 'date', 'label', 'status', 'submitted_on', 'reimbursed_on', 'notes', 'user_id'];
+    protected $fillable = ['number', 'number_to', 'date', 'label', 'status', 'submitted_on', 'reimbursed_on', 'notes', 'user_id'];
 
     protected $attributes = ['status' => 'brouillon'];
 
@@ -22,15 +24,12 @@ class Drf extends Model
     {
         return [
             'status' => DrfStatus::class,
+            'number' => 'integer',
+            'number_to' => 'integer',
             'date' => 'date',
             'submitted_on' => 'date',
             'reimbursed_on' => 'date',
         ];
-    }
-
-    public function exercice(): BelongsTo
-    {
-        return $this->belongsTo(Exercice::class);
     }
 
     public function payments(): HasMany
@@ -48,15 +47,33 @@ class Drf extends Model
         return in_array($this->status, [DrfStatus::Brouillon, DrfStatus::Rejetee], true);
     }
 
-    /** Numéro suivant proposé pour l'exercice : DRF-2026-01, DRF-2026-02… */
-    public static function nextNumber(Exercice $exercice): string
+    /** « DRF 18 », ou « DRF 2 à 6 » pour une DRF historique qui en regroupe plusieurs. */
+    public function name(): string
     {
-        $count = static::where('exercice_id', $exercice->id)->count() + 1;
+        return $this->number_to ? "DRF {$this->number} à {$this->number_to}" : "DRF {$this->number}";
+    }
 
-        do {
-            $number = sprintf('DRF-%d-%02d', $exercice->year, $count++);
-        } while (static::where('exercice_id', $exercice->id)->where('number', $number)->exists());
+    /** Dernier numéro utilisé, plages comprises. */
+    public function lastNumber(): int
+    {
+        return $this->number_to ?? $this->number;
+    }
 
-        return $number;
+    /** Numéro suivant proposé : la numérotation est continue sur toute la durée du projet. */
+    public static function nextNumber(): int
+    {
+        return (int) static::query()->max(DB::raw('coalesce(number_to, number)')) + 1;
+    }
+
+    /** Une autre DRF utilise déjà un numéro de la plage [from, to]. */
+    public static function numberTaken(int $from, ?int $to = null, ?int $exceptId = null): bool
+    {
+        $to ??= $from;
+
+        return static::query()
+            ->when($exceptId, fn ($q) => $q->whereKeyNot($exceptId))
+            ->where('number', '<=', $to)
+            ->where(DB::raw('coalesce(number_to, number)'), '>=', $from)
+            ->exists();
     }
 }

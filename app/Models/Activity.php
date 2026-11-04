@@ -86,11 +86,15 @@ class Activity extends Model
 
     /**
      * Ajoute les montants planifié, engagé et payé de l'exercice (colonnes planned, engaged, paid).
+     * L'engagé est net des reports : la part reportée compte sur l'exercice suivant, pas sur les deux.
      */
     public function scopeWithFinancials(Builder $query, int $exerciceId): void
     {
         $query->withSum(['budgetLines as planned' => fn ($q) => $q->where('exercice_id', $exerciceId)], 'amount')
-            ->withSum(['engagements as engaged' => fn ($q) => $q->where('exercice_id', $exerciceId)], 'amount')
+            ->addSelect(['engaged' => Engagement::query()
+                ->selectRaw('coalesce(sum(amount - carried_amount), 0)')
+                ->whereColumn('engagements.activity_id', 'activities.id')
+                ->where('exercice_id', $exerciceId)])
             ->withSum(['payments as paid' => fn ($q) => $q->where('exercice_id', $exerciceId)], 'amount');
     }
 

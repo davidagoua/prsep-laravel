@@ -6,7 +6,6 @@ use App\Enums\DrfStatus;
 use App\Models\Activity;
 use App\Models\Drf;
 use App\Models\Engagement;
-use App\Models\Exercice;
 use App\Models\Payment;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
@@ -16,7 +15,8 @@ use Illuminate\Support\Facades\Gate;
  * Règles de l'exécution financière :
  * - on ne paie pas plus que ce qui a été engagé (globalement pour l'activité, et par engagement) ;
  * - un engagement déjà payé ne se supprime pas ;
- * - les paiements d'une DRF soumise ou remboursée sont figés.
+ * - les paiements d'une DRF soumise ou remboursée sont figés ;
+ * - la part d'un engagement reportée sur l'exercice suivant ne se paie plus sur l'exercice d'origine.
  */
 class FinanceService
 {
@@ -27,9 +27,12 @@ class FinanceService
         $this->ensurePositive($data['amount']);
 
         if ($engagement) {
-            $paid = (int) $engagement->payments()->sum('amount');
-            if ($data['amount'] < $paid) {
-                throw new FinanceException('Le montant engagé ne peut pas être inférieur aux paiements déjà effectués ('.$this->fcfa($paid).').');
+            if ($engagement->carried_from_id && $data['amount'] !== $engagement->amount) {
+                throw new FinanceException('Le montant d\'un engagement reporté est celui du solde repris : modifiez l\'engagement d\'origine ou annulez le report.');
+            }
+            $used = (int) $engagement->payments()->sum('amount') + $engagement->carried_amount;
+            if ($data['amount'] < $used) {
+                throw new FinanceException('Le montant engagé ne peut pas être inférieur aux paiements déjà effectués et aux reports ('.$this->fcfa($used).').');
             }
             $engagement->update($data);
 
@@ -49,8 +52,15 @@ class FinanceService
         if ($engagement->payments()->exists()) {
             throw new FinanceException('Cet engagement a des paiements : supprimez-les d\'abord.');
         }
+        if ($engagement->carriedTo()->exists()) {
+            throw new FinanceException('Cet engagement a été reporté sur l\'exercice suivant : supprimez d\'abord le report.');
+        }
 
-        $engagement->delete();
+        // Supprimer un report rend son solde à l'engagement d'origine.
+        DB::transaction(function () use ($engagement) {
+            $engagement->carriedFrom?->decrement('carried_amount', $engagement->amount);
+            $engagement->delete();
+        });
     }
 
     /** @param  array{amount: int, paid_on: string, engagement_id?: ?int, reference?: ?string, label?: ?string}  $data */
@@ -64,7 +74,7 @@ class FinanceService
         }
 
         return DB::transaction(function () use ($activity, $user, $data, $payment) {
-            $engaged = (int) $activity->engagements()->where('exercice_id', $activity->exercice_id)->sum('amount');
+            $engaged = (int) $activity->engagements()->where('exercice_id', $activity->exercice_id)->sum(DB::raw('amount - carried_amount'));
             $paid = (int) $activity->payments()->where('exercice_id', $activity->exercice_id)
                 ->when($payment, fn ($q) => $q->whereKeyNot($payment->id))->sum('amount');
 
@@ -103,17 +113,21 @@ class FinanceService
         $payment->delete();
     }
 
-    public function createDrf(Exercice $exercice, User $user, string $number, string $date, ?string $label): Drf
+    /** Nouvelle DRF ; `$numberTo` pour une DRF historique couvrant une plage de numéros. */
+    public function createDrf(User $user, int $number, string $date, ?string $label, ?int $numberTo = null): Drf
     {
         Gate::forUser($user)->authorize('manage-finance');
 
-        if (Drf::where('exercice_id', $exercice->id)->where('number', $number)->exists()) {
-            throw new FinanceException("Le numéro {$number} existe déjà pour cet exercice.");
+        if ($number < 1 || ($numberTo !== null && $numberTo <= $number)) {
+            throw new FinanceException('Numéro de DRF invalide.');
+        }
+        if (Drf::numberTaken($number, $numberTo)) {
+            throw new FinanceException('Le numéro '.($numberTo ? "{$number} à {$numberTo}" : $number).' est déjà utilisé par une autre DRF.');
         }
 
         return Drf::create([
-            'exercice_id' => $exercice->id,
             'number' => $number,
+            'number_to' => $numberTo,
             'date' => $date,
             'label' => $label,
             'user_id' => $user->id,
@@ -126,8 +140,8 @@ class FinanceService
         Gate::forUser($user)->authorize('manage-finance');
         $this->ensureEditable($drf);
 
+        // Une DRF peut regrouper des paiements de plusieurs exercices.
         return Payment::whereIn('id', $paymentIds)
-            ->where('exercice_id', $drf->exercice_id)
             ->whereNull('drf_id')
             ->update(['drf_id' => $drf->id]);
     }

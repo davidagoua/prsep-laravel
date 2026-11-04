@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\Storage;
 /**
  * Nettoyage des imports du PTBA : les analyses jamais validées sont annulées et leurs fichiers
  * supprimés ; pour les imports terminés, seule l'analyse intermédiaire (JSON) est supprimée,
- * le fichier Excel d'origine reste dans l'historique.
+ * le fichier Excel d'origine reste dans l'historique. Les fichiers de suivi des DRF abandonnés sont supprimés.
  */
 class PruneImports extends Command
 {
@@ -31,7 +31,12 @@ class PruneImports extends Command
         $finished = PtbaImport::whereIn('status', [PtbaImport::DONE, PtbaImport::FAILED])->where('updated_at', '<', $before)->get();
         $finished->each(fn (PtbaImport $import) => $disk->delete($import->parsedPath()));
 
-        $this->info("{$abandoned->count()} analyse(s) abandonnée(s) annulée(s), {$finished->count()} import(s) terminé(s) allégé(s).");
+        // Suivis des DRF analysés mais jamais validés (l'assistant supprime le fichier à l'import ou à l'abandon).
+        $drfFiles = collect($disk->files('imports'))
+            ->filter(fn ($file) => str_starts_with(basename($file), 'drf-') && $disk->lastModified($file) < $before->getTimestamp());
+        $disk->delete($drfFiles->all());
+
+        $this->info("{$abandoned->count()} analyse(s) abandonnée(s) annulée(s), {$finished->count()} import(s) terminé(s) allégé(s), {$drfFiles->count()} suivi(s) des DRF supprimé(s).");
 
         return self::SUCCESS;
     }

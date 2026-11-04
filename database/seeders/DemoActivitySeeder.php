@@ -104,7 +104,7 @@ class DemoActivitySeeder extends Seeder
                     'reference' => 'MANDAT-'.(500 + $i),
                 ]);
             }
-            $drf = $finance->createDrf($exercice, $coordination, Drf::nextNumber($exercice), now()->subDays(10)->toDateString(), 'Dépenses du trimestre');
+            $drf = $finance->createDrf($coordination, Drf::nextNumber(), now()->subDays(10)->toDateString(), 'Dépenses du trimestre');
             $finance->attachPayments($drf, $coordination, Payment::orderBy('id')->limit(3)->pluck('id')->all());
             $finance->submitDrf($drf, $coordination);
         }

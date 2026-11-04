@@ -48,6 +48,7 @@ Route::middleware(['auth'])->group(function () {
     Route::middleware('can:view-finance')->prefix('suivi-financier')->name('finance.')->group(function () {
         Volt::route('/', 'finance.index')->name('index');
         Volt::route('drf', 'finance.drf')->name('drf');
+        Volt::route('drf/import', 'finance.drf-import')->name('drf-import');
         Route::get('export', [FinanceExportController::class, 'tree'])->name('export');
         Route::get('drf/{drf}/export', [FinanceExportController::class, 'drf'])->name('drf.export');
     });

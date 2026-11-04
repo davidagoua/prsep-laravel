@@ -72,11 +72,11 @@ class FinanceExportController extends Controller
     /** Détail d'une DRF : paiements avec leur activité. */
     public function drf(Drf $drf): BinaryFileResponse
     {
-        $drf->load(['payments.activity.direction', 'payments.engagement', 'exercice']);
+        $drf->load(['payments.activity.direction', 'payments.engagement']);
 
         $book = new Spreadsheet;
-        $sheet = $book->getActiveSheet()->setTitle($drf->number);
-        $sheet->setCellValue('A1', "{$drf->number} — {$drf->status->label()} — {$drf->date->format('d/m/Y')}".($drf->label ? " — {$drf->label}" : ''));
+        $sheet = $book->getActiveSheet()->setTitle($drf->name());
+        $sheet->setCellValue('A1', "{$drf->name()} — {$drf->status->label()} — {$drf->date->format('d/m/Y')}".($drf->label ? " — {$drf->label}" : ''));
         $sheet->getStyle('A1')->getFont()->setBold(true)->setSize(13);
         $this->header($sheet, 3, ['Code activité', 'Activité', 'Direction', 'Date', 'Référence', 'Objet', 'Engagement', 'Montant']);
 
@@ -93,7 +93,7 @@ class FinanceExportController extends Controller
 
         $this->finish($sheet, $row, ['A' => 14, 'B' => 60, 'C' => 12, 'D' => 12, 'E' => 16, 'F' => 30, 'G' => 18], 'H', 'H');
 
-        return $this->download($book, "{$drf->number}.xlsx");
+        return $this->download($book, str_replace(' ', '-', $drf->name()).'.xlsx');
     }
 
     private function header(Worksheet $sheet, int $row, array $titles): void

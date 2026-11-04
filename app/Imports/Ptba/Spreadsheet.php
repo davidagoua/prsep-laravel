@@ -8,6 +8,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use OpenSpout\Common\Entity\Cell\ErrorCell;
 use OpenSpout\Common\Entity\Cell\FormulaCell;
+use OpenSpout\Reader\XLSX\Options;
 use OpenSpout\Reader\XLSX\Reader;
 
 /**
@@ -21,6 +22,9 @@ class Spreadsheet
         'oct' => 10, 'nov' => 11, 'dec' => 12,
     ];
 
+    /** Lignes vides consécutives au-delà desquelles la feuille est considérée comme terminée. */
+    private const MAX_EMPTY_ROWS = 2000;
+
     /**
      * Toutes les lignes non vides, feuille par feuille.
      *
@@ -28,7 +32,8 @@ class Spreadsheet
      */
     public static function rows(string $path, ?callable $sheetFilter = null): Generator
     {
-        $reader = new Reader;
+        // Lignes vides conservées : sans cela, OpenSpout numérote les lignes lues et non celles du classeur.
+        $reader = new Reader(new Options(SHOULD_PRESERVE_EMPTY_ROWS: true));
         $reader->open($path);
 
         try {
@@ -37,7 +42,17 @@ class Spreadsheet
                     continue;
                 }
 
+                $empty = 0;
                 foreach ($sheet->getRowIterator() as $number => $row) {
+                    // Une feuille mise en forme jusqu'en bas compte un million de lignes vides : on s'arrête bien avant.
+                    if ($row->cells === []) {
+                        if (++$empty >= self::MAX_EMPTY_ROWS) {
+                            continue 2;
+                        }
+
+                        continue;
+                    }
+
                     $cells = [];
                     foreach ($row->cells as $index => $cell) {
                         $value = match (true) {
@@ -53,7 +68,12 @@ class Spreadsheet
                         }
                     }
 
-                    if ($cells !== []) {
+                    if ($cells === []) {
+                        if (++$empty >= self::MAX_EMPTY_ROWS) {
+                            continue 2;
+                        }
+                    } else {
+                        $empty = 0;
                         yield ['sheet' => $sheet->getName(), 'row' => $number, 'cells' => $cells];
                     }
                 }

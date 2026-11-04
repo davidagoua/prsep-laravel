@@ -40,7 +40,7 @@ test('lecture complète, sans erreur bloquante', function (string $file, string 
         expect($messages)->toContain("Structure « {$code} » inconnue");
     }
 })->with([
-    'projet' => ['ptba-projet.xlsx', 'legacy_projet', ['project_component' => 1, 'project_subcomponent' => 5, 'project_indicator' => 24], 184, 150, 6_349_610_303, ['SPM', 'RAF', 'DCSPA', 'DE']],
+    'projet' => ['ptba-projet.xlsx', 'legacy_projet', ['project_component' => 1, 'project_subcomponent' => 5, 'project_indicator' => 24], 189, 150, 6_349_610_303, ['SPM', 'RAF', 'DCSPA', 'DE']],
     'programme' => ['ptba-programme.xlsx', 'legacy_programme', ['result_domain' => 5, 'result_subdomain' => 14, 'programme_component' => 31, 'programme_action' => 65], 398, 812, 92_875_125_306, ['DE', 'DCSPA']],
 ]);
 

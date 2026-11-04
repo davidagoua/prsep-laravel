@@ -2,6 +2,7 @@
 
 use App\Enums\DrfStatus;
 use App\Enums\Role;
+use App\Finance\EngagementCarryOver;
 use App\Finance\FinanceException;
 use App\Finance\FinanceService;
 use App\Imports\Ptba\PtbaAnalyzer;
@@ -76,8 +77,8 @@ describe('règles de gestion', function () {
         $p1 = pay($this->ateliers, $this->coordination, 200_000);
         $p2 = pay($this->ateliers, $this->coordination, 100_000);
 
-        $drf = $this->finance->createDrf($this->exercice, $this->coordination, Drf::nextNumber($this->exercice), '2025-04-01', null);
-        expect($drf->number)->toBe('DRF-2025-01');
+        $drf = $this->finance->createDrf($this->coordination, Drf::nextNumber(), '2025-04-01', null);
+        expect($drf->name())->toBe('DRF 1');
 
         expect(fn () => $this->finance->submitDrf($drf, $this->coordination))->toThrow(FinanceException::class, 'au moins un paiement');
 
@@ -95,7 +96,7 @@ describe('règles de gestion', function () {
     test('une DRF rejetée redevient modifiable', function () {
         engage($this->ateliers, $this->coordination, 500_000);
         $p = pay($this->ateliers, $this->coordination, 200_000);
-        $drf = $this->finance->createDrf($this->exercice, $this->coordination, 'DRF-A', '2025-04-01', null);
+        $drf = $this->finance->createDrf($this->coordination, 3, '2025-04-01', null);
         $this->finance->attachPayments($drf, $this->coordination, [$p->id]);
         $this->finance->submitDrf($drf->fresh(), $this->coordination);
 
@@ -107,10 +108,118 @@ describe('règles de gestion', function () {
         expect($p->fresh()->drf_id)->toBeNull();
     });
 
-    test('le numéro de DRF est unique par exercice', function () {
-        $this->finance->createDrf($this->exercice, $this->coordination, 'DRF-1', '2025-04-01', null);
+    test('les DRF sont numérotées en continu sur le projet, plages historiques comprises', function () {
+        $this->finance->createDrf($this->coordination, 2, '2024-06-01', 'DRF historiques', 6);
+        expect(Drf::first()->name())->toBe('DRF 2 à 6')
+            ->and(Drf::nextNumber())->toBe(7);
 
-        expect(fn () => $this->finance->createDrf($this->exercice, $this->coordination, 'DRF-1', '2025-04-02', null))->toThrow(FinanceException::class);
+        $this->finance->createDrf($this->coordination, 7, '2025-01-10', null);
+        expect(Drf::nextNumber())->toBe(8);
+
+        // Le numéro ne recommence pas avec l'exercice suivant, et une plage ne peut pas en chevaucher une autre.
+        Exercice::factory()->create(['year' => 2026]);
+        expect(Drf::nextNumber())->toBe(8)
+            ->and(fn () => $this->finance->createDrf($this->coordination, 7, '2026-01-02', null))->toThrow(FinanceException::class, 'déjà utilisé')
+            ->and(fn () => $this->finance->createDrf($this->coordination, 5, '2026-01-02', null))->toThrow(FinanceException::class, 'déjà utilisé')
+            ->and(fn () => $this->finance->createDrf($this->coordination, 1, '2026-01-02', null, 3))->toThrow(FinanceException::class, 'déjà utilisé');
+    });
+
+    test('une DRF regroupe des paiements de plusieurs exercices', function () {
+        engage($this->ateliers, $this->coordination, 500_000);
+        $p2025 = pay($this->ateliers, $this->coordination, 200_000);
+
+        $next = Exercice::factory()->create(['year' => 2026, 'starts_on' => '2026-01-01', 'ends_on' => '2026-12-31']);
+        $activity2026 = Activity::factory()->create(['exercice_id' => $next->id]);
+        engage($activity2026, $this->coordination, 100_000);
+        $p2026 = pay($activity2026, $this->coordination, 100_000);
+
+        $drf = $this->finance->createDrf($this->coordination, Drf::nextNumber(), '2026-01-15', null);
+        expect($this->finance->attachPayments($drf, $this->coordination, [$p2025->id, $p2026->id]))->toBe(2);
+    });
+});
+
+describe('report des engagements', function () {
+    beforeEach(function () {
+        // PTBA 2026 : mêmes activités, réimportées sur le nouvel exercice.
+        $this->next = Exercice::factory()->create(['year' => 2026, 'starts_on' => '2026-01-01', 'ends_on' => '2026-12-31']);
+        app(PtbaImporter::class)->import(app(PtbaAnalyzer::class)->analyze(PtbaFixtures::legacyProjet(), $this->next), $this->next);
+        $this->ateliers2026 = Activity::where('exercice_id', $this->next->id)->where('import_key', $this->ateliers->import_key)->first();
+        $this->carryOver = app(EngagementCarryOver::class);
+    });
+
+    test('le solde passe sur l\'exercice suivant, sans double compte', function () {
+        $hotel = engage($this->ateliers, $this->coordination, 500_000, ['label' => 'Hôtel']);
+        pay($this->ateliers, $this->coordination, 200_000, ['engagement_id' => $hotel->id]);
+        // Engagement plus ancien, soldé par un paiement saisi sans engagement précis (imputé au plus ancien).
+        $this->finance->saveEngagement($this->ateliers, $this->coordination, ['amount' => 50_000, 'engaged_on' => '2025-02-01']);
+        pay($this->ateliers, $this->coordination, 50_000);
+
+        $preview = $this->carryOver->preview($this->exercice, $this->next);
+        expect($preview)->carried->toBe(1)->amount->toBe(300_000)->missing->toBe(0);
+
+        $this->carryOver->run($this->exercice, $this->next, $this->coordination);
+
+        $carried = $this->ateliers2026->engagements()->sole();
+        expect($carried)->amount->toBe(300_000)->carried_from_id->toBe($hotel->id)->label->toBe('Hôtel')
+            ->and($hotel->fresh())->carried_amount->toBe(300_000)->remaining()->toBe(0);
+
+        // 2025 : engagé net 250 000, tout payé ; 2026 : 300 000 engagés à payer.
+        $f2025 = Activity::withFinancials($this->exercice->id)->find($this->ateliers->id);
+        $f2026 = Activity::withFinancials($this->next->id)->find($this->ateliers2026->id);
+        expect((int) $f2025->engaged)->toBe(250_000)->and((int) $f2025->paid)->toBe(250_000)
+            ->and((int) $f2026->engaged)->toBe(300_000)->and((int) $f2026->paid)->toBe(0);
+
+        // Le solde se paie désormais sur 2026, plus sur 2025.
+        expect(fn () => pay($this->ateliers, $this->coordination, 1_000))->toThrow(FinanceException::class, 'reste à payer');
+        pay($this->ateliers2026, $this->coordination, 300_000, ['engagement_id' => $carried->id, 'paid_on' => '2026-02-01']);
+
+        // Relancer le report ne reprend rien de plus.
+        expect($this->carryOver->run($this->exercice, $this->next, $this->coordination)['carried'])->toBe(0);
+    });
+
+    test('annuler un report rend le solde à l\'engagement d\'origine', function () {
+        $e = engage($this->ateliers, $this->coordination, 400_000);
+        $this->carryOver->run($this->exercice, $this->next, $this->coordination);
+        $carried = $this->ateliers2026->engagements()->sole();
+
+        expect(fn () => $this->finance->deleteEngagement($e->fresh(), $this->coordination))->toThrow(FinanceException::class, 'reporté')
+            ->and(fn () => $this->finance->saveEngagement($this->ateliers2026, $this->coordination, ['amount' => 500_000, 'engaged_on' => '2025-03-01'], $carried))
+            ->toThrow(FinanceException::class, 'solde repris');
+
+        $this->finance->deleteEngagement($carried, $this->coordination);
+        expect($e->fresh())->carried_amount->toBe(0)->remaining()->toBe(400_000);
+    });
+
+    test('une activité absente du PTBA suivant n\'est pas reportée', function () {
+        engage($this->ateliers, $this->coordination, 400_000);
+        $this->ateliers2026->delete();
+
+        expect($this->carryOver->run($this->exercice, $this->next, $this->coordination))->toBe(['carried' => 0, 'amount' => 0, 'missing' => 1]);
+    });
+
+    test('réservé à la coordination, vers un exercice ultérieur et ouvert', function () {
+        engage($this->ateliers, $this->coordination, 400_000);
+
+        expect(fn () => $this->carryOver->run($this->exercice, $this->next, $this->focal))->toThrow(AuthorizationException::class)
+            ->and(fn () => $this->carryOver->run($this->next, $this->exercice, $this->coordination))->toThrow(FinanceException::class, 'ultérieur');
+
+        $this->next->update(['status' => 'clos']);
+        expect(fn () => $this->carryOver->run($this->exercice, $this->next, $this->coordination))->toThrow(FinanceException::class, 'clos');
+    });
+
+    test('depuis l\'écran du suivi financier', function () {
+        engage($this->ateliers, $this->coordination, 400_000);
+        $this->actingAs($this->coordination);
+        session(['exercice_id' => $this->next->id]);
+
+        Volt::test('finance.carry-over')
+            ->call('open')
+            ->assertSet('fromId', (string) $this->exercice->id)
+            ->assertSee('400 000')
+            ->call('run')
+            ->assertDispatched('finance-updated');
+
+        expect($this->ateliers2026->engagements()->sum('amount'))->toEqual(400_000);
     });
 });
 
@@ -168,7 +277,7 @@ describe('écrans', function () {
         $page = Volt::test('finance.drf')
             ->assertSee('1 paiement(s)')
             ->call('newDrf')
-            ->assertSet('number', 'DRF-2025-01')
+            ->assertSet('number', 1)
             ->call('create');
 
         $drf = Drf::first();
@@ -184,7 +293,7 @@ describe('écrans', function () {
     test('exports Excel', function () {
         engage($this->ateliers, $this->coordination, 500_000);
         $p = pay($this->ateliers, $this->coordination, 200_000);
-        $drf = $this->finance->createDrf($this->exercice, $this->coordination, 'DRF-X', '2025-04-01', null);
+        $drf = $this->finance->createDrf($this->coordination, 12, '2025-04-01', null);
         $this->finance->attachPayments($drf, $this->coordination, [$p->id]);
         $this->actingAs($this->coordination);
 
@@ -194,6 +303,6 @@ describe('écrans', function () {
         expect($sheet->getCell('C4')->getValue())->toContain('Assistance Technique')
             ->and(collect($sheet->toArray(null, true, false))->last()[4])->toEqual(2_600_000);
 
-        $this->get(route('finance.drf.export', $drf))->assertOk()->assertDownload('DRF-X.xlsx');
+        $this->get(route('finance.drf.export', $drf))->assertOk()->assertDownload('DRF-12.xlsx');
     });
 });

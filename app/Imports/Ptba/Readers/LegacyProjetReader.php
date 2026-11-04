@@ -33,6 +33,9 @@ class LegacyProjetReader
             }
 
             $type = Spreadsheet::norm($cells[0] ?? '');
+            if (is_numeric($type)) {
+                $type = ''; // calcul ou note laissé dans la colonne du niveau
+            }
             $label = Spreadsheet::text($cells[$map['label']] ?? null);
             if ($label === null || Str::startsWith(Spreadsheet::norm($label), 'total')) {
                 continue;
@@ -148,6 +151,7 @@ class LegacyProjetReader
                 str_starts_with($norm, 'suivi ugp') => $map['ugp'] = $index,
                 str_starts_with($norm, 'debut') => $map['starts_on'] = $index,
                 str_starts_with($norm, 'echeancier') => $map['ends_on'] = $index,
+                str_starts_with($norm, 'montant engage') => $map['engaged'] = $index,
                 default => null,
             };
             if (preg_match('/^cout total (\d{4})/', $norm, $m)) {
@@ -172,6 +176,7 @@ class LegacyProjetReader
             $chosen = $years[$chosen];
         }
         $parsed->year = array_search($chosen, $years, true);
+        $map['years'] = array_values($years);
 
         // Bloc d'une année : coût unitaire, quantité, fréquence, puis coût total.
         $map['total'] = $chosen;
@@ -188,11 +193,18 @@ class LegacyProjetReader
         return ['declared_total' => isset($map['total']) ? Spreadsheet::number($cells[$map['total']] ?? null) : null];
     }
 
+    /**
+     * Une activité a une catégorie, un coût sur l'une des années ou un montant engagé (fichier de suivi) :
+     * une activité ajoutée en cours d'exécution n'a parfois que son engagement.
+     */
     private function looksLikeActivity(array $cells, array $map): bool
     {
+        $positive = fn (?int $col) => $col !== null && (Spreadsheet::number($cells[$col] ?? null) ?? 0) > 0;
+
         return isset($map['category'], $cells[$map['category']])
-            || (Spreadsheet::number($cells[$map['total'] ?? -1] ?? null) ?? 0) > 0
-            || (Spreadsheet::number($cells[$map['unit_cost'] ?? -1] ?? null) ?? 0) > 0;
+            || $positive($map['unit_cost'] ?? null)
+            || $positive($map['engaged'] ?? null)
+            || collect($map['years'] ?? [$map['total'] ?? null])->contains($positive);
     }
 
     private function costLine(ParsedPtba $parsed, string $activity, array $cells, array $map, ?string $label, int $row): void
