@@ -34,10 +34,7 @@ new #[Title('Carte')] class extends Component {
 
 <div class="flex flex-col gap-4">
     <div class="flex flex-wrap items-end justify-between gap-4">
-        <div>
-            <flux:heading size="xl" level="1">Carte</flux:heading>
-            <flux:text class="mt-1">Couches publiées par GeoServer (espace de travail « {{ config('sigpro.geoserver.workspace') ?: 'tous' }} »). Cliquez sur la carte pour afficher les informations d'un objet.</flux:text>
-        </div>
+        <flux:heading size="xl" level="1">Carte</flux:heading>
         <div class="flex gap-2">
             <flux:button size="sm" icon="arrow-path" wire:click="refresh">Actualiser les couches</flux:button>
             @if (auth()->user()->isAdmin())
