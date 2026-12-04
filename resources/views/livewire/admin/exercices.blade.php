@@ -1,25 +1,39 @@
 <?php
 
-use App\Livewire\Concerns\AdminOnly;
 use App\Enums\ExerciceStatus;
+use App\Livewire\Concerns\AdminOnly;
 use App\Models\Exercice;
+use App\Support\ExercicePurge;
 use Flux\Flux;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Title;
 use Livewire\Volt\Component;
 
-new #[Title('Exercices')] class extends Component {
+new #[Title('Exercices')] class extends Component
+{
     use AdminOnly;
+
     public ?int $editingId = null;
+
     public ?int $year = null;
+
     public string $label = '';
+
     public string $starts_on = '';
+
     public string $ends_on = '';
+
     public ?int $budget_total = null;
 
     public ?int $showingPeriodesOf = null;
+
+    public ?int $purgingId = null;
+
+    public string $purge_password = '';
 
     #[Computed]
     public function exercices()
@@ -143,6 +157,45 @@ new #[Title('Exercices')] class extends Component {
         $this->ends_on = "{$year}-12-31";
     }
 
+    public function confirmPurge(Exercice $exercice): void
+    {
+        $this->purgingId = $exercice->id;
+        $this->purge_password = '';
+        $this->resetErrorBag();
+        unset($this->purgePreview);
+        Flux::modal('exercice-purge')->show();
+    }
+
+    /** @return array{exercice: Exercice, counts: array<string, int>}|null */
+    #[Computed]
+    public function purgePreview(): ?array
+    {
+        $exercice = $this->purgingId ? Exercice::find($this->purgingId) : null;
+
+        return $exercice ? ['exercice' => $exercice, 'counts' => app(ExercicePurge::class)->preview($exercice)] : null;
+    }
+
+    /** Suppression définitive des données de l'exercice, après vérification du mot de passe de l'administrateur. */
+    public function purge(ExercicePurge $purge): void
+    {
+        $key = 'purge-exercice:'.auth()->id();
+        if (RateLimiter::tooManyAttempts($key, 5)) {
+            throw ValidationException::withMessages(['purge_password' => 'Trop de tentatives. Réessayez dans '.RateLimiter::availableIn($key).' secondes.']);
+        }
+        RateLimiter::hit($key, 300);
+
+        $this->validate(['purge_password' => ['required', 'current_password']], attributes: ['purge_password' => 'mot de passe']);
+        RateLimiter::clear($key);
+
+        $exercice = Exercice::findOrFail($this->purgingId);
+        $counts = $purge->run($exercice, auth()->user());
+
+        Flux::modal('exercice-purge')->close();
+        Flux::toast("Données de l'{$exercice->label} supprimées : {$counts['activities']} activité(s), {$counts['tdrs']} TDR, {$counts['reports']} rapport(s).", variant: 'success');
+        $this->reset('purgingId', 'purge_password');
+        unset($this->purgePreview);
+    }
+
     private function resetForm(): void
     {
         $this->reset('editingId', 'year', 'label', 'starts_on', 'ends_on', 'budget_total');
@@ -202,6 +255,7 @@ new #[Title('Exercices')] class extends Component {
                                         wire:click="setStatus({{ $exercice->id }}, 'clos')"
                                         wire:confirm="Clore {{ $exercice->label }} ? Les saisies seront bloquées.">Clore l'exercice</flux:menu.item>
                                 @endif
+                                <flux:menu.item icon="trash" variant="danger" wire:click="confirmPurge({{ $exercice->id }})">Supprimer les données…</flux:menu.item>
                             </flux:menu>
                         </flux:dropdown>
                     </flux:table.cell>
@@ -239,6 +293,46 @@ new #[Title('Exercices')] class extends Component {
                 <flux:button type="submit" variant="primary">Enregistrer</flux:button>
             </div>
         </form>
+    </flux:modal>
+
+    <flux:modal name="exercice-purge" class="w-full max-w-lg">
+        @if ($preview = $this->purgePreview)
+            @php
+                $labels = [
+                    'activities' => 'activités du PTBA', 'budget_lines' => 'lignes budgétaires', 'tdrs' => 'TDR (avec documents et historique)',
+                    'reports' => 'rapports (avec documents)', 'engagements' => 'engagements', 'payments' => 'paiements',
+                    'drfs' => 'DRF ne portant que des paiements de cet exercice', 'imports' => 'imports de PTBA',
+                ];
+            @endphp
+            <form wire:submit="purge" class="space-y-5">
+                <div>
+                    <flux:heading size="lg">Supprimer les données de l'{{ $preview['exercice']->label }}</flux:heading>
+                    <flux:text class="mt-1">Suppression définitive, sans retour possible. L'exercice, ses périodes, la hiérarchie du PTBA, les comptes et le parc sont conservés.</flux:text>
+                </div>
+
+                <ul class="space-y-1 rounded-lg border border-zinc-200 p-3 text-sm dark:border-zinc-700">
+                    @foreach ($labels as $key => $label)
+                        <li class="flex justify-between gap-4">
+                            <span>{{ ucfirst($label) }}</span>
+                            <span class="font-medium tabular-nums">{{ number_format($preview['counts'][$key], 0, ',', ' ') }}</span>
+                        </li>
+                    @endforeach
+                </ul>
+
+                @if ($preview['exercice']->is_current)
+                    <flux:callout color="amber" icon="exclamation-triangle" heading="C'est l'exercice en cours : tous les utilisateurs le verront vide." />
+                @endif
+
+                <flux:input wire:model="purge_password" type="password" label="Votre mot de passe" description="Pour confirmer, saisissez le mot de passe de votre compte administrateur." autocomplete="current-password" required />
+
+                <div class="flex justify-end gap-2">
+                    <flux:modal.close>
+                        <flux:button variant="ghost">Annuler</flux:button>
+                    </flux:modal.close>
+                    <flux:button type="submit" variant="danger" icon="trash">Supprimer définitivement</flux:button>
+                </div>
+            </form>
+        @endif
     </flux:modal>
 
     <flux:modal name="exercice-periodes" class="w-full max-w-2xl">
