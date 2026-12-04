@@ -27,6 +27,11 @@ docker compose exec app php artisan migrate --seed
 
 Application sur http://localhost:8000, e-mails dans Mailpit (http://localhost:8025). En local, un compte de démo par rôle : `<role>@sigpro.test`.
 
-Tests : `php artisan test` (la CI les exécute sur PostgreSQL).
+Tests : `php artisan test` (la CI les exécute sur PostgreSQL). Dans Docker, les variables du conteneur l'emportent sur `phpunit.xml` :
+les tests refusent de tourner sur une base dont le nom ne finit pas par `_test`. Commande :
+
+```bash
+docker compose exec -e APP_ENV=testing -e DB_DATABASE=sigpro_test -e SESSION_DRIVER=array -e CACHE_STORE=array -e QUEUE_CONNECTION=sync -e MAIL_MAILER=array -e BROADCAST_CONNECTION=null app php artisan test
+```
 
 Documentation : [analyse du projet Django](docs/analyse-django.md) · [architecture](docs/architecture-laravel.md) · [déploiement](docs/deploiement.md).
