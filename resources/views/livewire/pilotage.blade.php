@@ -14,7 +14,7 @@ new #[Title('Tableau de bord')] class extends Component {
 
     public function mount(): void
     {
-        $this->authorize('view-finance');
+        $this->authorize('view-pilotage');
     }
 
     #[Computed]
@@ -34,18 +34,23 @@ new #[Title('Tableau de bord')] class extends Component {
         $d = $this->data;
         $f = $d['finance']['total'];
         $fmt = fn ($v) => number_format($v, 0, ',', ' ');
+        // Sans le droit « Voir les finances », le tableau de bord ne montre que TDR, activités, rapports et parc.
+        $finances = auth()->user()->can('view-finance');
     @endphp
 
     <div class="flex flex-wrap items-end justify-between gap-4">
         <div>
             <flux:heading size="xl" level="1">Tableau de bord</flux:heading>
-            <flux:text class="mt-1">Pilotage de l'{{ app(CurrentExercice::class)->get()->label }} : exécution financière, validation des TDR, rapports et parc.</flux:text>
+            <flux:text class="mt-1">Pilotage de l'{{ app(CurrentExercice::class)->get()->label }} : {{ $finances ? 'exécution financière, ' : '' }}validation des TDR, rapports et parc.</flux:text>
         </div>
-        <flux:button icon="banknotes" :href="route('finance.index')" wire:navigate>Suivi financier détaillé</flux:button>
+        @if ($finances)
+            <flux:button icon="banknotes" :href="route('finance.index')" wire:navigate>Suivi financier détaillé</flux:button>
+        @endif
     </div>
 
     {{-- Chiffres clés --}}
     <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        @if ($finances)
         <flux:card>
             <flux:subheading>Budget planifié</flux:subheading>
             <div class="mt-1 text-2xl font-semibold tabular-nums">{{ $fmt($f['planned']) }}</div>
@@ -61,6 +66,7 @@ new #[Title('Tableau de bord')] class extends Component {
             <div class="mt-1 text-2xl font-semibold tabular-nums">{{ $this->rate($f['paid'], $f['planned']) ?? '—' }} %</div>
             <flux:text size="sm">{{ $fmt($f['paid']) }} FCFA payés · reste à payer {{ $fmt($f['engaged'] - $f['paid']) }}</flux:text>
         </flux:card>
+        @endif
         <flux:card>
             <flux:subheading>Délai moyen de validation d'un TDR</flux:subheading>
             <div class="mt-1 text-2xl font-semibold tabular-nums">{{ $d['tdr']['avg_days'] !== null ? str_replace('.', ',', $d['tdr']['avg_days']).' j' : '—' }}</div>
@@ -87,8 +93,9 @@ new #[Title('Tableau de bord')] class extends Component {
         </div>
     @endif
 
-    <div class="grid gap-6 xl:grid-cols-3">
+    <div @class(['grid gap-6', 'xl:grid-cols-3' => $finances, 'md:grid-cols-2 xl:grid-cols-3' => ! $finances])>
         {{-- Exécution par niveau --}}
+        @if ($finances)
         <flux:card class="space-y-3 xl:col-span-2">
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <flux:heading size="lg">Exécution par {{ $volet === 'projet' ? 'composante' : 'domaine de résultats' }}</flux:heading>
@@ -109,6 +116,7 @@ new #[Title('Tableau de bord')] class extends Component {
                 <flux:text>Aucune activité pour ce volet.</flux:text>
             @endforelse
         </flux:card>
+        @endif
 
         {{-- TDR --}}
         <flux:card class="space-y-4">
@@ -164,9 +172,11 @@ new #[Title('Tableau de bord')] class extends Component {
             <flux:table.columns>
                 <flux:table.column>Direction</flux:table.column>
                 <flux:table.column align="end">Activités</flux:table.column>
-                <flux:table.column align="end">Planifié</flux:table.column>
-                <flux:table.column align="end">Payé</flux:table.column>
-                <flux:table.column align="end">Décaissement</flux:table.column>
+                @if ($finances)
+                    <flux:table.column align="end">Planifié</flux:table.column>
+                    <flux:table.column align="end">Payé</flux:table.column>
+                    <flux:table.column align="end">Décaissement</flux:table.column>
+                @endif
                 <flux:table.column align="end">TDR approuvés</flux:table.column>
                 <flux:table.column align="end">Rapports en retard</flux:table.column>
             </flux:table.columns>
@@ -178,6 +188,7 @@ new #[Title('Tableau de bord')] class extends Component {
                     <flux:table.row :key="$row['code']">
                         <flux:table.cell class="font-medium">{{ $row['code'] }}</flux:table.cell>
                         <flux:table.cell align="end" class="tabular-nums">{{ $row['activities'] }}</flux:table.cell>
+                        @if ($finances)
                         <flux:table.cell align="end" class="tabular-nums">{{ $fmt($row['planned']) }}</flux:table.cell>
                         <flux:table.cell align="end" class="tabular-nums">{{ $fmt($row['paid']) }}</flux:table.cell>
                         <flux:table.cell align="end">
@@ -186,6 +197,7 @@ new #[Title('Tableau de bord')] class extends Component {
                                 <span class="w-10 tabular-nums">{{ $r !== null ? $r.' %' : '—' }}</span>
                             </div>
                         </flux:table.cell>
+                        @endif
                         <flux:table.cell align="end" class="tabular-nums">{{ $row['tdr_approved'] }} / {{ $row['activities'] }}</flux:table.cell>
                         <flux:table.cell align="end">
                             @if ($row['late_reports'])
@@ -196,7 +208,7 @@ new #[Title('Tableau de bord')] class extends Component {
                         </flux:table.cell>
                     </flux:table.row>
                 @empty
-                    <flux:table.row><flux:table.cell colspan="7" class="py-8 text-center">Aucune activité rattachée à une direction.</flux:table.cell></flux:table.row>
+                    <flux:table.row><flux:table.cell :colspan="$finances ? 7 : 4" class="py-8 text-center">Aucune activité rattachée à une direction.</flux:table.cell></flux:table.row>
                 @endforelse
             </flux:table.rows>
         </flux:table>

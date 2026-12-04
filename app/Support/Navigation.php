@@ -7,7 +7,7 @@ use App\Models\Tdr;
 use App\Models\User;
 
 /**
- * Menu principal. Chaque entrée déclare les rôles qui la voient ;
+ * Menu principal. Chaque entrée déclare les rôles qui la voient, ou le droit (`can`) qui l'ouvre ;
  * `lot` signale un module pas encore livré (affiché désactivé).
  */
 class Navigation
@@ -41,7 +41,7 @@ class Navigation
                     self::item('Tableau de bord', 'chart-bar', $pilotage, route: 'pilotage'),
                     self::item('Activités', 'rectangle-stack', $metier, route: 'activities.index', active: 'activities.*'),
                     self::item('Validations', 'check-badge', $valideurs, route: 'validations', badge: $toDecide),
-                    self::item('Suivi financier', 'banknotes', $pilotage, route: 'finance.index', active: 'finance.*'),
+                    self::item('Suivi financier', 'banknotes', $all, route: 'finance.index', active: 'finance.*', can: 'view-finance'),
                     self::item('Rapports', 'document-text', $metier, route: 'reports.index', active: 'reports.*', badge: $reportsBadge),
                     self::item('Carte', 'map', $metier, route: 'map'),
                 ],
@@ -59,6 +59,7 @@ class Navigation
                     self::item('Directions', 'building-office-2', [Role::Admin], route: 'admin.directions', active: 'admin.directions*'),
                     self::item('Exercices', 'calendar-days', [Role::Admin], route: 'admin.exercices', active: 'admin.exercices*'),
                     self::item('Circuits de validation', 'arrows-right-left', [Role::Admin], route: 'admin.circuits', active: 'admin.circuits*'),
+                    self::item('Rôles et droits', 'shield-check', [Role::Admin], route: 'admin.roles', active: 'admin.roles*'),
                     self::item('Import du PTBA', 'arrow-up-tray', [Role::Admin], route: 'ptba.import', active: 'ptba.*'),
                 ],
             ],
@@ -67,8 +68,8 @@ class Navigation
         return collect($groups)
             ->map(function (array $group) use ($user) {
                 $group['items'] = collect($group['items'])
-                    ->filter(fn (array $item) => $user->hasAppRole(...$item['roles']))
-                    ->map(fn (array $item) => collect($item)->except('roles')->all())
+                    ->filter(fn (array $item) => $user->hasAppRole(...$item['roles']) && (! $item['can'] || $user->can($item['can'])))
+                    ->map(fn (array $item) => collect($item)->except(['roles', 'can'])->all())
                     ->values()
                     ->all();
 
@@ -82,7 +83,7 @@ class Navigation
     /**
      * @param  list<Role>  $roles
      */
-    private static function item(string $label, string $icon, array $roles, ?string $route = null, ?string $active = null, ?int $lot = null, int $badge = 0): array
+    private static function item(string $label, string $icon, array $roles, ?string $route = null, ?string $active = null, ?int $lot = null, int $badge = 0, ?string $can = null): array
     {
         return [
             'label' => $label,
@@ -92,6 +93,7 @@ class Navigation
             'active' => $active ?? $route ?? '',
             'lot' => $lot,
             'badge' => $badge,
+            'can' => $can,
         ];
     }
 }

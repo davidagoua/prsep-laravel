@@ -48,6 +48,8 @@ new #[Title('Suivi financier')] class extends Component {
             auth()->user(),
             $this->filters(),
             fn (Builder $q, int $exerciceId) => $q->withFinancials($exerciceId),
+            // Le droit « Voir les finances » couvre toutes les directions.
+            allDirections: true,
         );
     }
 
@@ -73,7 +75,7 @@ new #[Title('Suivi financier')] class extends Component {
 
     public function open(int $id): void
     {
-        $this->selectedActivity = Activity::visibleTo(auth()->user())->findOrFail($id)->id;
+        $this->selectedActivity = Activity::findOrFail($id)->id;
         Flux::modal('finance-flyout')->show();
     }
 

@@ -89,7 +89,9 @@ new class extends Component {
         <div class="min-w-0 space-y-6">
             <livewire:tdr.panel :activity-id="$activity->id" :key="'tdr-'.$activity->id" />
             <livewire:activities.budget :activity-id="$activity->id" :key="'budget-'.$activity->id" />
-            <livewire:finance.activity :activity-id="$activity->id" :key="'finance-'.$activity->id" />
+            @can('view-finance')
+                <livewire:finance.activity :activity-id="$activity->id" :key="'finance-'.$activity->id" />
+            @endcan
         </div>
 
         <aside class="space-y-4">

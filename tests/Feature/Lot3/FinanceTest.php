@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\DrfStatus;
+use App\Enums\Permission;
 use App\Enums\Role;
 use App\Finance\EngagementCarryOver;
 use App\Finance\FinanceException;
@@ -237,11 +238,21 @@ describe('écrans', function () {
             ->assertSee('50 %');     // 300 000 / 600 000 pour l'activité
     });
 
-    test('le point focal n\'accède pas au suivi financier global mais voit celui de son activité', function () {
+    test('sans le droit « Voir les finances », le point focal ne voit pas l\'exécution, même de son activité', function () {
         engage($this->ateliers, $this->coordination, 500_000);
 
         $this->actingAs($this->focal)->get(route('finance.index'))->assertForbidden();
         $this->actingAs($this->focal)->get(route('activities.show', $this->ateliers))
+            ->assertOk()
+            ->assertSee('Budget planifié')
+            ->assertDontSee('Exécution financière');
+    });
+
+    test('avec le droit, il voit l\'exécution de l\'activité sans pouvoir la saisir', function () {
+        engage($this->ateliers, $this->coordination, 500_000);
+        Spatie\Permission\Models\Role::findByName(Role::PointFocal->value)->givePermissionTo(Permission::VoirFinances->value);
+
+        $this->actingAs($this->focal->fresh())->get(route('activities.show', $this->ateliers))
             ->assertSee('Exécution financière')
             ->assertSee('500 000')
             ->assertDontSee('wire:click="newEngagement"', false);

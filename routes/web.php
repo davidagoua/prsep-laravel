@@ -18,7 +18,7 @@ Route::middleware(['auth'])->group(function () {
     Route::post('exercice', SwitchExerciceController::class)->name('exercice.switch');
 
     Volt::route('a-traiter', 'inbox')->name('inbox');
-    Volt::route('tableau-de-bord', 'pilotage')->middleware('can:view-finance')->name('pilotage');
+    Volt::route('tableau-de-bord', 'pilotage')->middleware('can:view-pilotage')->name('pilotage');
     Volt::route('activites', 'activities.index')->name('activities.index');
     Volt::route('activites/{activity}', 'activities.show')->name('activities.show');
     Volt::route('validations', 'validations')->name('validations');
@@ -63,6 +63,7 @@ Route::middleware(['auth'])->group(function () {
         Volt::route('directions', 'admin.directions')->name('directions');
         Volt::route('exercices', 'admin.exercices')->name('exercices');
         Volt::route('circuits', 'admin.circuits')->name('circuits');
+        Volt::route('roles', 'admin.roles')->name('roles');
     });
 });
 

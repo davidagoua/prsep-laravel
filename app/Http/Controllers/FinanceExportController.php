@@ -30,7 +30,7 @@ class FinanceExportController extends Controller
             'direction' => $request->integer('direction') ?: null,
             'ild' => $request->query('ild') ?: null,
             'search' => $request->query('search') ?: null,
-        ], fn (Builder $q, int $id) => $q->withFinancials($id));
+        ], fn (Builder $q, int $id) => $q->withFinancials($id), allDirections: true);
 
         $book = new Spreadsheet;
         $sheet = $book->getActiveSheet()->setTitle('Suivi financier');

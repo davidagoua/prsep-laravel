@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Enums\Permission;
 use App\Enums\Role;
 use App\Models\Exercice;
 use App\Models\User;
@@ -33,9 +34,13 @@ class AppServiceProvider extends ServiceProvider
         // Import du PTBA : administrateur (via before) et coordination.
         Gate::define('import-ptba', fn (User $user) => $user->hasAppRole(Role::Coordination));
 
-        // Suivi financier : saisie par la coordination, consultation par les rôles transverses.
-        Gate::define('manage-finance', fn (User $user) => $user->hasAppRole(Role::Coordination));
-        Gate::define('view-finance', fn (User $user) => $user->seesAllDirections());
+        // Suivi financier : consultation par les rôles qui ont le droit « Voir les finances »
+        // (réglable dans Administration › Rôles et droits), saisie par la coordination.
+        Gate::define('view-finance', fn (User $user) => $user->checkPermissionTo(Permission::VoirFinances->value));
+        Gate::define('manage-finance', fn (User $user) => $user->hasAppRole(Role::Coordination) && Gate::forUser($user)->allows('view-finance'));
+
+        // Tableau de bord de pilotage : rôles transverses ; ses chiffres financiers suivent view-finance.
+        Gate::define('view-pilotage', fn (User $user) => $user->seesAllDirections());
 
         // Rapportage : la coordination définit les rapports attendus et consolide.
         Gate::define('manage-reports', fn (User $user) => $user->hasAppRole(Role::Coordination));

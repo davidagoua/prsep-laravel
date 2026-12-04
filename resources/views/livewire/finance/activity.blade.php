@@ -30,6 +30,11 @@ new class extends Component {
     public string $p_reference = '';
     public string $p_label = '';
 
+    public function mount(): void
+    {
+        $this->authorize('view-finance');
+    }
+
     #[Computed]
     public function activity(): Activity
     {

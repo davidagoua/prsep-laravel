@@ -20,12 +20,13 @@ class PtbaTree
 
     /**
      * @param  array{direction?: ?int, ild?: ?string, search?: ?string}  $filters
+     * @param  bool  $allDirections  ignore la restriction à la direction de l'utilisateur (suivi financier)
      * @return array{roots: list<array>, totals: array<string, int>, count: int}
      */
-    public function build(Volet $volet, int $exerciceId, User $user, array $filters = [], ?callable $withMetrics = null): array
+    public function build(Volet $volet, int $exerciceId, User $user, array $filters = [], ?callable $withMetrics = null, bool $allDirections = false): array
     {
         $activities = Activity::query()
-            ->visibleTo($user)
+            ->unless($allDirections, fn ($q) => $q->visibleTo($user))
             ->where('exercice_id', $exerciceId)
             ->where('volet', $volet)
             ->whereNotNull('parent_id')
