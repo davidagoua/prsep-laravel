@@ -34,7 +34,7 @@ class PtbaAnalyzer
         $seen = 0;
         foreach (Spreadsheet::rows($path) as ['cells' => $cells]) {
             $norms = array_map(fn ($v) => Spreadsheet::norm($v), $cells);
-            if (collect($norms)->contains(fn ($v) => str_starts_with($v, 'composantes /activites'))) {
+            if (collect($norms)->contains(fn ($v) => preg_match('#^composantes\s*/\s*activites#', $v) === 1)) {
                 return ['format' => 'legacy_projet', 'volet' => 'projet'];
             }
             if (collect($norms)->contains(fn ($v) => str_starts_with($v, 'domaines de resultat'))
@@ -49,12 +49,24 @@ class PtbaAnalyzer
         return null;
     }
 
-    public function analyze(string $path, Exercice $exercice): ParsedPtba
+    /**
+     * @param  ?string  $volet  volet confirmé par l'utilisateur (projet ou programme) : le fichier doit y correspondre
+     */
+    public function analyze(string $path, Exercice $exercice, ?string $volet = null): ParsedPtba
     {
         $detected = $this->detect($path);
         if (! $detected) {
-            $parsed = new ParsedPtba('projet', 'inconnu');
-            $parsed->error(null, null, 'Format non reconnu. Utilisez le modèle SIGPRO téléchargeable ou un PTBA au format historique (projet ou programme).');
+            $parsed = new ParsedPtba($volet ?? 'projet', 'inconnu');
+            $parsed->error(null, null, $volet
+                ? "Ce fichier n'a pas la structure d'un PTBA {$volet} : ni le modèle SIGPRO, ni le format historique (en-tête « ".($volet === 'projet' ? 'Composantes / Activités' : 'Domaines de résultats / Structure responsable').' » introuvable).'
+                : 'Format non reconnu. Utilisez le modèle SIGPRO téléchargeable ou un PTBA au format historique (projet ou programme).');
+
+            return $parsed;
+        }
+
+        if ($volet && $detected['volet'] !== $volet) {
+            $parsed = new ParsedPtba($volet, $detected['format']);
+            $parsed->error(null, null, "Vous avez indiqué un PTBA {$volet}, mais ce fichier a la structure d'un PTBA {$detected['volet']}. Vérifiez le fichier ou changez le type de PTBA.");
 
             return $parsed;
         }

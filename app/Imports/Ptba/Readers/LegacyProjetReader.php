@@ -10,6 +10,10 @@ use Illuminate\Support\Str;
  * Format historique du PTBA projet (fichier « PforR ») : la colonne A indique le niveau
  * (C, S/C, ILD n, V pour un volet hors ILD, A activité, T tâche) ; les activités sans type
  * sont les lignes portant un libellé et une catégorie ou un coût. Un bloc de coûts par année.
+ *
+ * Le fichier de suivi (« Suivi PTB », « Programmation 2027 ») répartit son en-tête sur plusieurs lignes
+ * (statut, responsable, dates et mois au-dessus de la ligne « Composantes / Activités ») et porte un statut :
+ * les activités abandonnées ne sont pas reprises. Les achevées le sont (paiements et DRF s'y rattachent).
  */
 class LegacyProjetReader
 {
@@ -21,10 +25,13 @@ class LegacyProjetReader
         $component = $subcomponent = $indicator = $activity = null;
         $counters = ['c' => 0, 'sc' => 0, 'v' => 0];
         $withTasks = [];
+        $above = [];
+        $abandoned = 0;
 
         foreach (Spreadsheet::rows($path) as ['sheet' => $sheet, 'row' => $row, 'cells' => $cells]) {
             if ($map === null) {
-                $map = $this->headerMap($cells, $year, $parsed, $sheet, $row);
+                $map = $this->headerMap($cells, $year, $parsed, $sheet, $row, $above[$sheet] ?? []);
+                $above[$sheet][] = $cells;
 
                 continue;
             }
@@ -80,6 +87,9 @@ class LegacyProjetReader
                     break;
 
                 case $type === 't':
+                    if ($activity === false) {
+                        break; // tâche d'une activité non reprise
+                    }
                     if (! $activity) {
                         $parsed->warning($sheet, $row, "Tâche « {$label} » sans activité au-dessus : ignorée.");
                         break;
@@ -95,6 +105,11 @@ class LegacyProjetReader
                 case $type === 'a' || $type === '':
                     if (! $this->looksLikeActivity($cells, $map)) {
                         break; // intertitre sans coût ni catégorie
+                    }
+                    if (str_starts_with(Spreadsheet::norm($cells[$map['status'] ?? -1] ?? ''), 'abandon')) {
+                        $abandoned++;
+                        $activity = false;
+                        break;
                     }
                     if (! $indicator) {
                         if (! $subcomponent) {
@@ -126,39 +141,35 @@ class LegacyProjetReader
         }
 
         if ($map === null) {
-            $parsed->error(null, null, 'Ligne d\'en-tête « Composantes /Activités » introuvable.');
+            $parsed->error(null, null, 'Ligne d\'en-tête « Composantes / Activités » introuvable.');
+        }
+        if ($abandoned) {
+            $parsed->warning($map['sheet'] ?? null, null, "{$abandoned} activité(s) abandonnée(s) : non reprises.");
         }
 
         return $parsed;
     }
 
-    private function headerMap(array $cells, int $year, ParsedPtba $parsed, string $sheet, int $row): ?array
+    /**
+     * @param  list<array<int, mixed>>  $above  lignes situées au-dessus, qui complètent l'en-tête
+     */
+    private function headerMap(array $cells, int $year, ParsedPtba $parsed, string $sheet, int $row, array $above = []): ?array
     {
-        $labelCol = collect($cells)->search(fn ($v) => str_starts_with(Spreadsheet::norm($v), 'composantes /activites'));
+        $labelCol = collect($cells)->search(fn ($v) => preg_match('#^composantes\s*/\s*activites#', Spreadsheet::norm($v)) === 1);
         if ($labelCol === false) {
             return null;
         }
 
         $map = ['sheet' => $sheet, 'label' => $labelCol, 'months' => []];
         $years = [];
-        foreach ($cells as $index => $value) {
-            $norm = Spreadsheet::norm($value);
-            match (true) {
-                str_starts_with($norm, 'categorie') => $map['category'] = $index,
-                $norm === 'unite' => $map['unit'] = $index,
-                str_starts_with($norm, 'responsable') => $map['direction'] = $index,
-                str_starts_with($norm, 'procedure') => $map['procurement'] = $index,
-                str_starts_with($norm, 'suivi ugp') => $map['ugp'] = $index,
-                str_starts_with($norm, 'debut') => $map['starts_on'] = $index,
-                str_starts_with($norm, 'echeancier') => $map['ends_on'] = $index,
-                str_starts_with($norm, 'montant engage') => $map['engaged'] = $index,
-                default => null,
-            };
-            if (preg_match('/^cout total (\d{4})/', $norm, $m)) {
-                $years[(int) $m[1]] = $index;
-            }
-            if (($month = Spreadsheet::month($value)) && strlen($norm) >= 3 && ! str_contains($norm, ' ')) {
-                $map['months'][$index] = $month;
+        $dates = [];
+        // La ligne « Composantes / Activités » d'abord : ses colonnes priment sur celles des lignes du dessus.
+        foreach ([$cells, ...array_reverse($above)] as $line) {
+            foreach ($line as $index => $value) {
+                if ($value instanceof \DateTimeInterface) {
+                    $dates[$index] = $value;
+                }
+                $this->mapColumn($map, $years, $index, $value, $line === $cells);
             }
         }
 
@@ -184,7 +195,44 @@ class LegacyProjetReader
         $map['quantity'] = $chosen - 2;
         $map['frequency'] = $chosen - 1;
 
+        // Échéancier daté (« juil. 2026 … déc. 2027 ») : seuls les mois de l'exercice.
+        foreach ($dates as $index => $date) {
+            if ((int) $date->format('Y') === $parsed->year && $index > $chosen) {
+                $map['months'][$index] = (int) $date->format('n');
+            }
+        }
+
         return $map;
+    }
+
+    /** Reconnaît une colonne d'en-tête ; sur les lignes du dessus, ne remplace pas une colonne déjà trouvée. */
+    private function mapColumn(array &$map, array &$years, int $index, mixed $value, bool $main): void
+    {
+        $norm = Spreadsheet::norm($value);
+        $set = function (string $field) use (&$map, $index, $main) {
+            if ($main || ! isset($map[$field])) {
+                $map[$field] = $index;
+            }
+        };
+
+        match (true) {
+            str_starts_with($norm, 'categorie') => $set('category'),
+            $norm === 'unite' => $set('unit'),
+            str_starts_with($norm, 'responsable') => $set('direction'),
+            str_starts_with($norm, 'procedure') => $set('procurement'),
+            str_starts_with($norm, 'suivi ugp') => $set('ugp'),
+            str_starts_with($norm, 'debut') => $set('starts_on'),
+            str_starts_with($norm, 'echeance') => $set('ends_on'),
+            str_starts_with($norm, 'montant engage') => $set('engaged'),
+            $norm === 'statut' => $set('status'),
+            default => null,
+        };
+        if (preg_match('/^cout total (\d{4})/', $norm, $m)) {
+            $years[(int) $m[1]] ??= $index;
+        }
+        if ($main && ($month = Spreadsheet::month($value)) && strlen($norm) >= 3 && ! str_contains($norm, ' ')) {
+            $map['months'][$index] = $month;
+        }
     }
 
     /** Coût total inscrit dans le fichier pour un niveau, pour contrôle de cohérence. */
@@ -216,9 +264,11 @@ class LegacyProjetReader
         $unitCost = Spreadsheet::number($cells[$map['unit_cost']] ?? null);
         $quantity = Spreadsheet::number($cells[$map['quantity']] ?? null);
         $frequency = Spreadsheet::number($cells[$map['frequency']] ?? null);
-        $total = Spreadsheet::number($cells[$map['total']] ?? null) ?? 0;
+        $declared = Spreadsheet::number($cells[$map['total']] ?? null);
+        $total = $declared ?? 0;
 
-        if (! $unitCost && $total <= 0) {
+        // Coût total saisi à zéro : rien de programmé sur l'année, quel que soit le détail (fréquence 0…).
+        if ((! $unitCost && $total <= 0) || ($declared !== null && $declared <= 0)) {
             return;
         }
         $computed = ($unitCost ?? 0) * ($quantity ?? 0) * ($frequency ?: 1);

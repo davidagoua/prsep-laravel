@@ -40,8 +40,10 @@ test('lecture complète, sans erreur bloquante', function (string $file, string 
         expect($messages)->toContain("Structure « {$code} » inconnue");
     }
 })->with([
-    'projet' => ['ptba-projet.xlsx', 'legacy_projet', ['project_component' => 1, 'project_subcomponent' => 5, 'project_indicator' => 24], 189, 150, 6_349_610_303, ['SPM', 'RAF', 'DCSPA', 'DE']],
-    'programme' => ['ptba-programme.xlsx', 'legacy_programme', ['result_domain' => 5, 'result_subdomain' => 14, 'programme_component' => 31, 'programme_action' => 65], 398, 812, 92_875_125_306, ['DE', 'DCSPA']],
+    // Total projet = ligne « TOTAL PROJET » du fichier pour 2025 (6 256 950 294,79) : les coûts 2025 saisis à zéro ne comptent pas.
+    'projet' => ['ptba-projet.xlsx', 'legacy_projet', ['project_component' => 1, 'project_subcomponent' => 5, 'project_indicator' => 24], 189, 145, 6_256_950_303, ['SPM', 'RAF', 'DCSPA', 'DE']],
+    // « 2.1 » Évaluation (feuille 5) et « 3.1 » DE (feuille 18) sont distincts des 2.1 / 3.1 d'autres feuilles ; volet transversal (DSE, CT) reconnu.
+    'programme' => ['ptba-programme.xlsx', 'legacy_programme', ['result_domain' => 6, 'result_subdomain' => 17, 'programme_component' => 37, 'programme_action' => 73], 400, 815, 82_790_742_351, ['DE', 'DCSPA']],
 ]);
 
 test("l'import reprend exactement l'aperçu, et le réimport ne crée pas de doublons", function (string $file) {

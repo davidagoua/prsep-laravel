@@ -1,6 +1,7 @@
 <?php
 
 use App\Enums\Role;
+use App\Enums\Volet;
 use App\Imports\Ptba\PtbaAnalyzer;
 use App\Imports\Ptba\PtbaImporter;
 use App\Models\Activity;
@@ -158,6 +159,7 @@ describe('assistant', function () {
         $file = UploadedFile::fake()->createWithContent('ptba-2025.xlsx', file_get_contents(PtbaFixtures::legacyProjet()));
 
         $page = Volt::test('ptba.import')
+            ->set('volet', 'projet')
             ->set('file', $file)
             ->call('analyze')
             ->assertHasNoErrors()
@@ -179,10 +181,22 @@ describe('assistant', function () {
         $this->actingAs($this->coordination);
         $file = UploadedFile::fake()->createWithContent('ptba.xlsx', file_get_contents(PtbaFixtures::sigproProjet(['A2' => ['unit_cost' => 'x']])));
 
-        Volt::test('ptba.import')->set('file', $file)->call('analyze')->call('confirm');
+        Volt::test('ptba.import')->set('volet', 'projet')->set('file', $file)->call('analyze')->call('confirm');
 
         expect(PtbaImport::first()->status)->toBe(PtbaImport::ANALYSED)
             ->and(Activity::count())->toBe(0);
+    });
+
+    test('le type de PTBA doit être confirmé et correspondre au fichier', function () {
+        $this->actingAs($this->coordination);
+        $file = fn () => UploadedFile::fake()->createWithContent('ptba.xlsx', file_get_contents(PtbaFixtures::legacyProjet()));
+
+        Volt::test('ptba.import')->set('file', $file())->call('analyze')->assertHasErrors(['volet' => 'required']);
+        expect(PtbaImport::count())->toBe(0);
+
+        Volt::test('ptba.import')->set('volet', 'programme')->set('file', $file())->call('analyze')
+            ->assertSee('a la structure d&#039;un PTBA projet', false);
+        expect(PtbaImport::first())->volet->toBe(Volet::Programme)->errorCount()->toBe(1);
     });
 
     test('accès réservé à la coordination et à l\'administrateur', function () {

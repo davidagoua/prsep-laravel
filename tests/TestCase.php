@@ -19,7 +19,7 @@ abstract class TestCase extends BaseTestCase
     {
         $database = (string) config('database.connections.'.config('database.default').'.database');
 
-        if ($database !== ':memory:' && ! str_ends_with($database, '_test')) {
+        if ($database !== ':memory:' && ! preg_match('/_test(_test_\d+)?$/', $database)) {
             throw new RuntimeException("Tests refusés sur la base « {$database} » : utiliser une base dont le nom finit par _test (ex. docker compose exec -e DB_DATABASE=sigpro_test app php artisan test).");
         }
     }

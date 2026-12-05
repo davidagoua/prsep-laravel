@@ -7,10 +7,12 @@ use App\Imports\Ptba\Spreadsheet;
 use Illuminate\Support\Str;
 
 /**
- * Format historique du PTBA programme : une feuille par sous-domaine de résultats.
- * La colonne A donne le niveau (Domaine, Sous-Domaine, Composante, Action, Activité, Sous-Activité, Tâche) ;
- * les mois d'exécution sont cochés d'un « X » ; les lignes de coût suivent les tâches.
- * Les feuilles sans en-tête de PTBA (synthèses, simulation) sont ignorées.
+ * Format historique du PTBA programme : une feuille par sous-domaine de résultats (ou par structure).
+ * La colonne A donne le niveau (Domaine ou Volet, Sous-Domaine ou Sous-Volet, Composante, Action, Activité,
+ * Sous-Activité, Tâche) ; les mois d'exécution sont cochés d'un « X » ; les lignes de coût suivent les tâches.
+ * Un fichier peut porter plusieurs blocs de coûts (« Détail des coûts 2026 », « … 2027 ») et un chronogramme
+ * sur plusieurs années : seuls le bloc et les mois de l'exercice importé sont lus.
+ * Les feuilles sans en-tête de PTBA (synthèses, équilibre budgétaire) sont ignorées.
  */
 class LegacyProgrammeReader
 {
@@ -22,6 +24,7 @@ class LegacyProgrammeReader
         $state = null;
         foreach (Spreadsheet::rows($path) as ['sheet' => $sheet, 'row' => $row, 'cells' => $cells]) {
             if (! $state || $state['sheet'] !== $sheet) {
+                $this->reportOrphans($parsed, $state);
                 $state = ['sheet' => $sheet, 'map' => null, 'header_row' => null, 'domain' => null, 'subdomain' => null,
                     'component' => null, 'action' => null, 'action_direction' => null, 'activity' => null,
                     'sub_activity' => null, 'task' => null, 'indicators' => false];
@@ -37,14 +40,18 @@ class LegacyProgrammeReader
                 continue;
             }
 
-            // Sous-en-têtes (Unité, Quantité…, mois) juste sous l'en-tête principal.
-            if ($row <= $state['header_row'] + 3 && $this->completeHeader($state['map'], $cells, $parsed)) {
+            // Sous-en-têtes (Unité, Quantité…, trimestres, mois) juste sous l'en-tête principal.
+            if ($row <= $state['header_row'] + 3 && $this->completeHeader($state['map'], $cells)) {
                 continue;
+            }
+            if (! isset($state['map']['final'])) {
+                $this->finalizeHeader($state['map'], $year, $parsed);
             }
 
             $this->readRow($parsed, $state, $sheet, $row, $cells);
         }
 
+        $this->reportOrphans($parsed, $state);
         if ($sheets === 0) {
             $parsed->error(null, null, 'Aucune feuille de PTBA programme reconnue (en-tête « Domaines de résultats / Libellé / CHRONOGRAMME »).');
         }
@@ -56,19 +63,42 @@ class LegacyProgrammeReader
         return $parsed;
     }
 
+    private function reportOrphans(ParsedPtba $parsed, ?array $state): void
+    {
+        if ($rows = $state['orphans'] ?? []) {
+            $parsed->warning($state['sheet'], $rows[0], count($rows).' ligne(s) chiffrée(s) hors de toute activité (aucune ligne « Activité » au-dessus, lignes '
+                .implode(', ', array_slice($rows, 0, 8)).(count($rows) > 8 ? '…' : '').') : non importées. Ajoutez les lignes « Activité » dans le fichier ou saisissez-les dans l\'application.');
+        }
+    }
+
     private function isHeader(array $cells): bool
     {
         $norms = array_map(fn ($v) => Spreadsheet::norm($v), $cells);
 
-        return collect($norms)->contains(fn ($v) => str_starts_with($v, 'domaines de resultat'))
-            && collect($norms)->contains(fn ($v) => str_starts_with($v, 'libelle'));
+        return str_starts_with($norms[0] ?? '', 'domaine')
+            && collect($norms)->contains(fn ($v) => str_starts_with($v, 'structure responsable') || str_starts_with($v, 'libelle'));
     }
 
     private function headerMap(array $cells): array
     {
-        $map = ['months' => []];
+        $map = ['months' => [], 'month_cols' => [], 'totals' => [], 'blocks' => [], 'years' => [], 'sub' => []];
         foreach ($cells as $index => $value) {
             $norm = Spreadsheet::norm($value);
+            if (str_starts_with($norm, 'cout total')) {
+                $map['totals'][] = $index;
+
+                continue;
+            }
+            if (str_starts_with($norm, 'detail des couts') && preg_match('/(\d{4})/', $norm, $m)) {
+                $map['blocks'][$index] = (int) $m[1];
+
+                continue;
+            }
+            if (preg_match('/^chronogramme\s*(\d{4})/', $norm, $m)) {
+                $map['years'][] = (int) $m[1];
+
+                continue;
+            }
             $field = match (true) {
                 str_starts_with($norm, 'libelle') => 'label',
                 str_starts_with($norm, 'structure responsable') => 'direction',
@@ -77,7 +107,6 @@ class LegacyProgrammeReader
                 str_starts_with($norm, "type d'activite") => 'activity_type',
                 str_contains($norm, 'en lien') => 'ild_reference',
                 str_starts_with($norm, 'source de financement') => 'funding_source',
-                str_starts_with($norm, 'cout total') => 'total',
                 str_starts_with($norm, 'reference dppd programme') => 'ddp_programme',
                 str_contains($norm, 'nature de dep') => 'ddp_nature',
                 str_starts_with($norm, 'reference dppd action') => 'ddp_action',
@@ -91,12 +120,13 @@ class LegacyProgrammeReader
                 $map[$field] = $index;
             }
         }
+        $map['label'] ??= 1;
 
         return $map;
     }
 
     /** Complète la carte avec les sous-en-têtes ; renvoie vrai si la ligne en faisait partie. */
-    private function completeHeader(array &$map, array $cells, ParsedPtba $parsed): bool
+    private function completeHeader(array &$map, array $cells): bool
     {
         $found = false;
         foreach ($cells as $index => $value) {
@@ -110,19 +140,63 @@ class LegacyProgrammeReader
                 default => null,
             };
             if ($field) {
-                $map[$field] = $index;
+                $map['sub'][$field][] = $index;
+                $found = true;
+            } elseif (str_starts_with($norm, 'cout total')) {
+                $map['totals'][] = $index;
                 $found = true;
             } elseif (preg_match('/^(\d{4})-q[1-4]$/', $norm, $m)) {
-                $parsed->year ??= (int) $m[1];
+                $map['years'][] = (int) $m[1];
                 $found = true;
             } elseif (strlen($norm) <= 9 && ($month = Spreadsheet::month($value)) && ! str_contains($norm, ' ')) {
-                $map['months'][$index] = $month;
+                $map['month_cols'][$index] = $month;
                 $found = true;
             }
         }
 
         // Une même ligne peut porter les mois et un niveau (« Domaine de Résultat 1 ») : elle est alors aussi lue.
         return $found && ! preg_match('/^(domaine|sous|resultat|composante|action|activit|tache)/', Spreadsheet::norm($cells[0] ?? ''));
+    }
+
+    /**
+     * Choisit le bloc de coûts et les mois de l'année importée, une fois les en-têtes de la feuille lus.
+     * Sans bloc daté (format d'une seule année), les premières colonnes trouvées sont retenues.
+     */
+    private function finalizeHeader(array &$map, int $year, ParsedPtba $parsed): void
+    {
+        $blocks = $map['blocks'];
+        ksort($blocks);
+        $chosen = null;
+        $in = fn (int $index) => true;
+        if ($blocks !== []) {
+            $chosen = in_array($year, $blocks, true) ? $year : max($blocks);
+            $start = array_search($chosen, $blocks, true);
+            $end = collect(array_keys($blocks))->first(fn ($i) => $i > $start) ?? PHP_INT_MAX;
+            $in = fn (int $index) => $index >= $start && $index < $end;
+        }
+
+        foreach (['unit', 'quantity', 'duration', 'frequency', 'unit_cost'] as $field) {
+            $map[$field] = collect($map['sub'][$field] ?? [])->first($in);
+        }
+        $map['total'] = collect($map['totals'])->first($in);
+
+        // Mois dans l'ordre des colonnes : l'année change quand le mois revient en arrière (déc. → janv.).
+        $first = $map['years'] !== [] ? min($map['years']) : ($chosen ?? $year);
+        $target = $chosen ?? $first;
+        ksort($map['month_cols']);
+        [$current, $previous] = [$first, 0];
+        foreach ($map['month_cols'] as $index => $month) {
+            if ($month < $previous) {
+                $current++;
+            }
+            $previous = $month;
+            if ($current === $target) {
+                $map['months'][$index] = $month;
+            }
+        }
+
+        $parsed->year ??= $target;
+        $map['final'] = true;
     }
 
     private function readRow(ParsedPtba $parsed, array &$s, string $sheet, int $row, array $cells): void
@@ -132,21 +206,37 @@ class LegacyProgrammeReader
         $number = preg_match('/(\d+(?:\.\d+)*)/', $head, $m) ? $m[1] : null;
         $sd = $s['subdomain'] ? $parsed->nodes[$s['subdomain']]['code'] : null;
 
-        if (str_starts_with($head, 'sous-total') || str_starts_with($head, 'total')) {
+        if (str_starts_with($head, 'sous-total') || str_starts_with($head, 'total')
+            || preg_match('/^(sous-)?total/', Spreadsheet::norm($label))) {
+            return;
+        }
+        // Libellé porté par la colonne du niveau (« Volet Transversal : Assurer… »).
+        $label ??= trim(Str::after((string) Spreadsheet::text($cells[0] ?? null), ':')) ?: null;
+
+        if (str_starts_with($head, 'domaine') || str_starts_with($head, 'volet')) {
+            $s['domain'] = $parsed->node('result_domain', $number ?? 'VT', (string) $label, sheet: $sheet, row: $row);
+            $s['subdomain'] = $s['component'] = $s['action'] = $s['activity'] = $s['sub_activity'] = null;
+
             return;
         }
 
-        if (str_starts_with($head, 'domaine de resultat')) {
-            $s['domain'] = $parsed->node('result_domain', $number ?? '?', (string) $label, sheet: $sheet, row: $row);
-
-            return;
-        }
-
-        if (str_starts_with($head, 'sous-domaine')) {
+        if (str_starts_with($head, 'sous-domaine') || str_starts_with($head, 'sous-volet')) {
             if (! $s['domain'] && $number) {
                 $s['domain'] = $parsed->node('result_domain', Str::before($number, '.'), 'Domaine '.Str::before($number, '.'), sheet: $sheet, row: $row);
             }
-            $s['subdomain'] = $parsed->node('result_subdomain', $number ?? $sheet, (string) $label, $s['domain'], $this->declared($cells, $s['map']), $sheet, $row);
+            $code = $number ?? $sheet;
+            $declared = $this->declared($cells, $s['map']);
+            $existing = $parsed->nodes["result_subdomain:{$code}"] ?? null;
+            if ($existing && $existing['sheet'] !== $sheet) {
+                if (Spreadsheet::norm($existing['label']) !== Spreadsheet::norm((string) $label)) {
+                    // Même numéro sur deux feuilles pour deux sous-domaines différents (« 2.1 » Premiers apprentissages / Évaluation).
+                    $code .= '-F'.(preg_match('/^\s*(\d+)/', $sheet, $m) ? $m[1] : count($parsed->nodes));
+                } elseif ($declared['declared_total'] !== null) {
+                    // Un même sous-domaine réparti sur plusieurs feuilles : les totaux s'additionnent.
+                    $declared['declared_total'] += $existing['extra']['declared_total'] ?? 0;
+                }
+            }
+            $s['subdomain'] = $parsed->node('result_subdomain', $code, (string) $label, $s['domain'], $declared, $sheet, $row);
             $s['component'] = $s['action'] = $s['activity'] = $s['sub_activity'] = null;
 
             return;
@@ -242,31 +332,68 @@ class LegacyProgrammeReader
             }
             $s['task'] = null;
 
-            return;
-        }
-
-        $target = $s['sub_activity'] ?? $s['activity'];
-        if (str_starts_with($head, 'tache')) {
-            $s['task'] = trim(($number ? "Tâche {$number} : " : '').$label);
-            if ($target) {
-                $this->costLine($parsed, $target, $cells, $s['map'], $s['task'], $row);
+            // Coût détaillé sur la ligne même de l'activité (sous-activité sans tâche) ; des tâches le remplacent.
+            if ((Spreadsheet::number($cells[$s['map']['unit_cost'] ?? -1] ?? null) ?? 0) > 0) {
+                if ($this->costLine($parsed, $key, $cells, $s['map'], $label, $row)) {
+                    $s['own_line'][$key] = $row;
+                }
             }
 
             return;
         }
 
-        // Ligne de coût rattachée à la tâche précédente (ex. un axe géographique).
+        $target = $s['sub_activity'] ?? $s['activity'];
+
+        if (str_starts_with($head, 'tache')) {
+            $s['task'] = trim(($number ? "Tâche {$number} : " : '').$label);
+            if ($target) {
+                $this->detailLine($parsed, $s, $target, $cells, $s['task'], $row);
+            }
+
+            return;
+        }
+
+        // TVA ajoutée sous les tâches : une ligne de coût à part entière.
+        if (str_starts_with($head, 'tva') && $target) {
+            $this->detailLine($parsed, $s, $target, $cells, (string) Spreadsheet::text($cells[0]), $row);
+
+            return;
+        }
+
+        // Ligne de coût rattachée à la tâche précédente (ex. un axe géographique, une TVA).
         if ($head === '' && $target && $label) {
-            $this->costLine($parsed, $target, $cells, $s['map'], $s['task'] ? "{$s['task']} — {$label}" : $label, $row);
+            $this->detailLine($parsed, $s, $target, $cells, $s['task'] ? "{$s['task']} — {$label}" : $label, $row);
+        } elseif ($head === '' && $label && (Spreadsheet::number($cells[$s['map']['total'] ?? -1] ?? null) ?? 0) > 0) {
+            // Ligne chiffrée sans « Activité » au-dessus : rien à quoi la rattacher.
+            $s['orphans'][] = $row;
         }
     }
 
-    private function costLine(ParsedPtba $parsed, string $activity, array $cells, array $map, string $label, int $row): void
+    /**
+     * Ligne de détail sous une activité. Si l'activité portait son propre coût, le détail chiffré le remplace ;
+     * des tâches sans montant (TDR, désignation…) le laissent en place.
+     */
+    private function detailLine(ParsedPtba $parsed, array &$s, string $target, array $cells, string $label, int $row): void
+    {
+        if (! $this->costLine($parsed, $target, $cells, $s['map'], $label, $row) || ! isset($s['own_line'][$target])) {
+            return;
+        }
+        $own = $s['own_line'][$target];
+        unset($s['own_line'][$target]);
+        $parsed->activities[$target]['lines'] = array_values(array_filter(
+            $parsed->activities[$target]['lines'], fn (array $line) => ($line['row'] ?? null) !== $own,
+        ));
+    }
+
+    /** Ajoute une ligne de coût ; renvoie faux si la ligne n'a pas de montant pour l'année. */
+    private function costLine(ParsedPtba $parsed, string $activity, array $cells, array $map, string $label, int $row): bool
     {
         $unitCost = Spreadsheet::number($cells[$map['unit_cost'] ?? -1] ?? null);
-        $total = Spreadsheet::number($cells[$map['total'] ?? -1] ?? null) ?? 0;
-        if (! $unitCost && $total <= 0) {
-            return; // étape sans coût (élaboration des TDR, transmission…)
+        $declared = Spreadsheet::number($cells[$map['total'] ?? -1] ?? null);
+        $total = $declared ?? 0;
+        // Étape sans coût (élaboration des TDR, transmission…) ou coût total saisi à zéro pour l'année.
+        if ((! $unitCost && $total <= 0) || ($declared !== null && $declared <= 0)) {
+            return false;
         }
 
         $quantity = Spreadsheet::number($cells[$map['quantity'] ?? -1] ?? null);
@@ -291,6 +418,8 @@ class LegacyProgrammeReader
             'economic_nature' => Spreadsheet::text($cells[$map['economic_nature'] ?? -1] ?? null),
             'row' => $row,
         ]);
+
+        return true;
     }
 
     /**

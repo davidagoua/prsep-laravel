@@ -18,6 +18,9 @@ new #[Title('Import du PTBA')] class extends Component {
 
     public $file;
 
+    /** Type de PTBA confirmé par l'utilisateur avant l'analyse. */
+    public string $volet = '';
+
     #[Url(as: 'import')]
     public ?int $importId = null;
 
@@ -45,16 +48,17 @@ new #[Title('Import du PTBA')] class extends Component {
     public function analyze(PtbaAnalyzer $analyzer): void
     {
         $this->validate([
+            'volet' => ['required', 'in:projet,programme'],
             'file' => ['required', 'file', 'mimes:xlsx', 'max:'.config('ptba_import.max_size')],
-        ], ['file.mimes' => 'Le fichier doit être un classeur Excel (.xlsx).'], ['file' => 'fichier']);
+        ], ['file.mimes' => 'Le fichier doit être un classeur Excel (.xlsx).', 'volet.required' => 'Indiquez s\'il s\'agit du PTBA projet ou du PTBA programme.'], ['file' => 'fichier', 'volet' => 'type de PTBA']);
 
         $path = $this->file->storeAs('imports', Str::uuid().'.xlsx', 'local');
-        $parsed = $analyzer->analyze(Storage::disk('local')->path($path), $this->exercice);
+        $parsed = $analyzer->analyze(Storage::disk('local')->path($path), $this->exercice, $this->volet);
 
         $import = PtbaImport::create([
             'exercice_id' => $this->exercice->id,
             'user_id' => auth()->id(),
-            'volet' => in_array($parsed->volet, ['projet', 'programme'], true) ? $parsed->volet : null,
+            'volet' => $this->volet,
             'format' => $parsed->format,
             'original_name' => $this->file->getClientOriginalName(),
             'path' => $path,
@@ -64,7 +68,7 @@ new #[Title('Import du PTBA')] class extends Component {
         ]);
         Storage::disk('local')->put($import->parsedPath(), json_encode($parsed->toArray()));
 
-        $this->reset('file');
+        $this->reset('file', 'volet');
         $this->importId = $import->id;
         unset($this->import, $this->history);
     }
@@ -95,7 +99,7 @@ new #[Title('Import du PTBA')] class extends Component {
 
     public function restart(): void
     {
-        $this->reset('importId', 'file', 'issueFilter');
+        $this->reset('importId', 'file', 'volet', 'issueFilter');
         unset($this->import, $this->history);
     }
 
@@ -166,8 +170,12 @@ new #[Title('Import du PTBA')] class extends Component {
     @if ($step === 1)
         <flux:card class="max-w-2xl space-y-5">
             <form wire:submit="analyze" class="space-y-4">
+                <flux:radio.group wire:model="volet" label="Type de PTBA" variant="cards" class="max-sm:flex-col">
+                    <flux:radio value="projet" label="PTBA projet" description="Composantes, sous-composantes et ILD (fichier PforR)." />
+                    <flux:radio value="programme" label="PTBA programme" description="Domaines de résultats, composantes et actions (une feuille par structure)." />
+                </flux:radio.group>
                 <flux:input type="file" wire:model="file" label="Fichier Excel (.xlsx)" accept=".xlsx"
-                    description="Le format est détecté automatiquement. 20 Mo maximum." />
+                    description="Le fichier doit correspondre au type choisi. 20 Mo maximum." />
                 <div wire:loading wire:target="file" class="text-sm text-zinc-500">Téléversement…</div>
                 <div class="flex items-center justify-end gap-3">
                     <span wire:loading wire:target="analyze" class="text-sm text-zinc-500">Analyse du fichier, quelques secondes…</span>
@@ -183,7 +191,7 @@ new #[Title('Import du PTBA')] class extends Component {
         @endphp
         <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <flux:card>
-                <flux:subheading>Fichier</flux:subheading>
+                <flux:subheading>Fichier · PTBA {{ $import->volet }}</flux:subheading>
                 <div class="mt-1 truncate font-medium" title="{{ $import->original_name }}">{{ $import->original_name }}</div>
                 <flux:text size="sm">{{ $summary['format_label'] ?? 'Format non reconnu' }}{{ isset($summary['year']) ? ' · '.$summary['year'] : '' }}</flux:text>
             </flux:card>
