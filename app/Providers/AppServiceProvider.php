@@ -39,6 +39,9 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('view-finance', fn (User $user) => $user->checkPermissionTo(Permission::VoirFinances->value));
         Gate::define('manage-finance', fn (User $user) => $user->hasAppRole(Role::Coordination) && Gate::forUser($user)->allows('view-finance'));
 
+        // Actions groupées sur la liste des activités (réaffectation de direction…) : administrateur seul (via before).
+        Gate::define('manage-activities', fn (User $user) => false);
+
         // Tableau de bord de pilotage : rôles transverses ; ses chiffres financiers suivent view-finance.
         Gate::define('view-pilotage', fn (User $user) => $user->seesAllDirections());
 

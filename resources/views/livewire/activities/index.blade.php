@@ -4,6 +4,7 @@ use App\Enums\TdrState;
 use App\Enums\Volet;
 use App\Models\Activity;
 use App\Models\Direction;
+use App\Models\User;
 use App\Support\CurrentExercice;
 use Flux\Flux;
 use Livewire\Attributes\Computed;
@@ -34,22 +35,36 @@ new #[Title('Activités')] class extends Component {
     public string $starts_on = '';
     public string $ends_on = '';
 
+    /** Sélection pour les actions groupées (administrateur) : identifiants, ou tout le filtre. */
+    public array $selected = [];
+    public bool $selectAll = false;
+    public ?string $targetDirection = null;
+
     public function updated($property): void
     {
         if (in_array($property, ['search', 'volet', 'direction', 'tdr'], true)) {
             $this->resetPage();
+            $this->clearSelection();
+        }
+        if (str_starts_with($property, 'selected')) {
+            $this->selectAll = false;
         }
     }
 
     #[Computed]
     public function activities()
     {
+        return $this->filtered()->with(['direction', 'tdr.currentStep'])->paginate(25);
+    }
+
+    /** Activités visibles de l'exercice, filtres appliqués. */
+    private function filtered()
+    {
         $user = auth()->user();
 
         return Activity::query()
             ->visibleTo($user)
             ->where('exercice_id', app(CurrentExercice::class)->id())
-            ->with(['direction', 'tdr.currentStep'])
             ->when($this->search, fn ($q) => $q->where(fn ($q) => $q
                 ->whereLike('label', "%{$this->search}%")
                 ->orWhereLike('code', "%{$this->search}%")))
@@ -58,8 +73,72 @@ new #[Title('Activités')] class extends Component {
             ->when($this->tdr === 'none', fn ($q) => $q->whereDoesntHave('tdrs', fn ($q) => $q->where('state', '!=', TdrState::Abandoned)))
             ->when($this->tdr && $this->tdr !== 'none', fn ($q) => $q->whereHas('tdrs', fn ($q) => $q->where('state', $this->tdr)))
             ->orderBy('code')
-            ->orderBy('id')
-            ->paginate(25);
+            ->orderBy('id');
+    }
+
+    /** Identifiants visés par une action groupée. */
+    private function targetIds()
+    {
+        return $this->selectAll
+            ? $this->filtered()->pluck('id')
+            : $this->filtered()->whereIn('id', array_map('intval', $this->selected))->pluck('id');
+    }
+
+    #[Computed]
+    public function selectionCount(): int
+    {
+        return $this->selectAll ? $this->activities->total() : count($this->selected);
+    }
+
+    /** Activités sélectionnées dont un TDR est en cours de validation. */
+    #[Computed]
+    public function selectionInReview(): int
+    {
+        return Activity::whereIn('id', $this->targetIds())
+            ->whereHas('tdrs', fn ($q) => $q->whereIn('state', [TdrState::InReview, TdrState::ChangesRequested]))->count();
+    }
+
+    public function selectAllMatching(): void
+    {
+        $this->authorize('manage-activities');
+        $this->selectAll = true;
+    }
+
+    public function clearSelection(): void
+    {
+        $this->reset('selected', 'selectAll');
+    }
+
+    public function confirmAssign(): void
+    {
+        $this->authorize('manage-activities');
+        $this->reset('targetDirection');
+        $this->resetValidation();
+        unset($this->selectionInReview);
+        Flux::modal('activities-assign')->show();
+    }
+
+    public function assignDirection(): void
+    {
+        $this->authorize('manage-activities');
+        $this->validate(['targetDirection' => ['required', 'exists:directions,id']], attributes: ['targetDirection' => 'direction']);
+        $direction = Direction::findOrFail($this->targetDirection);
+        $ids = $this->targetIds();
+
+        \Illuminate\Support\Facades\DB::transaction(function () use ($ids, $direction) {
+            // Le point focal d'une autre direction n'est plus celui de l'activité.
+            Activity::whereIn('id', $ids)
+                ->whereNotNull('focal_user_id')
+                ->whereNotIn('focal_user_id', User::where('direction_id', $direction->id)->select('id'))
+                ->update(['focal_user_id' => null]);
+            Activity::whereIn('id', $ids)->update(['direction_id' => $direction->id]);
+        });
+
+        \Illuminate\Support\Facades\Log::info('Activités réaffectées', ['direction' => $direction->code, 'activités' => $ids->count(), 'par' => auth()->user()->email]);
+        Flux::modal('activities-assign')->close();
+        Flux::toast("{$ids->count()} activité(s) assignée(s) à {$direction->code}.", variant: 'success');
+        $this->clearSelection();
+        unset($this->activities);
     }
 
     #[Computed]
@@ -157,8 +236,30 @@ new #[Title('Activités')] class extends Component {
         </flux:select>
     </div>
 
+    @can('manage-activities')
+        @if ($this->selectionCount)
+            <div class="flex flex-wrap items-center gap-3 rounded-lg border border-prseb-navy-200 bg-prseb-navy-50 px-4 py-2 text-sm dark:border-prseb-navy-700 dark:bg-prseb-navy-900/40">
+                <span class="font-medium">{{ $this->selectionCount }} activité(s) sélectionnée(s)</span>
+                @if (! $selectAll && count($selected) >= $this->activities->count() && $this->activities->total() > $this->activities->count())
+                    <flux:button size="sm" variant="ghost" wire:click="selectAllMatching">Sélectionner les {{ $this->activities->total() }} activités du filtre</flux:button>
+                @endif
+                <div class="ms-auto flex gap-2">
+                    <flux:button size="sm" variant="primary" icon="building-office-2" wire:click="confirmAssign">Assigner à une direction</flux:button>
+                    <flux:button size="sm" variant="ghost" wire:click="clearSelection">Désélectionner</flux:button>
+                </div>
+            </div>
+        @endif
+    @endcan
+
     <flux:table :paginate="$this->activities">
         <flux:table.columns>
+            @can('manage-activities')
+                <flux:table.column class="w-8">
+                    <input type="checkbox" aria-label="Sélectionner les activités de la page" class="size-4 accent-[var(--color-prseb-navy-600)]"
+                        @checked($selectAll || ($this->activities->isNotEmpty() && count(array_diff($this->activities->pluck('id')->map(fn ($id) => (string) $id)->all(), $selected)) === 0))
+                        x-on:change="$wire.set('selected', $event.target.checked ? @js($this->activities->pluck('id')->map(fn ($id) => (string) $id)->values()) : [])" />
+                </flux:table.column>
+            @endcan
             <flux:table.column>Activité</flux:table.column>
             <flux:table.column>Direction</flux:table.column>
             <flux:table.column class="max-sm:hidden">Période</flux:table.column>
@@ -167,6 +268,12 @@ new #[Title('Activités')] class extends Component {
         <flux:table.rows>
             @forelse ($this->activities as $activity)
                 <flux:table.row :key="$activity->id">
+                    @can('manage-activities')
+                        <flux:table.cell>
+                            <input type="checkbox" wire:model.live="selected" value="{{ $activity->id }}" class="size-4 accent-[var(--color-prseb-navy-600)]"
+                                aria-label="Sélectionner {{ $activity->code ?? $activity->label }}" @if ($selectAll) checked disabled @endif />
+                        </flux:table.cell>
+                    @endcan
                     <flux:table.cell class="max-w-xl whitespace-normal!">
                         <a href="{{ route('activities.show', $activity) }}" wire:navigate class="group block">
                             <div class="flex items-center gap-2">
@@ -190,13 +297,36 @@ new #[Title('Activités')] class extends Component {
                 </flux:table.row>
             @empty
                 <flux:table.row>
-                    <flux:table.cell colspan="4" class="py-10 text-center">
+                    <flux:table.cell colspan="5" class="py-10 text-center">
                         Aucune activité ne correspond à ces filtres pour cet exercice.
                     </flux:table.cell>
                 </flux:table.row>
             @endforelse
         </flux:table.rows>
     </flux:table>
+
+    @can('manage-activities')
+        <flux:modal name="activities-assign" class="w-full max-w-md">
+            <form wire:submit="assignDirection" class="space-y-5">
+                <div>
+                    <flux:heading size="lg">Assigner à une direction</flux:heading>
+                    <flux:text class="mt-1">{{ $this->selectionCount }} activité(s) passeront sous la direction choisie. Ses points focaux pourront alors les gérer.</flux:text>
+                </div>
+                <flux:select wire:model="targetDirection" label="Direction" placeholder="Choisir">
+                    @foreach ($this->directions as $dir)
+                        <flux:select.option :value="$dir->id">{{ $dir->code }}</flux:select.option>
+                    @endforeach
+                </flux:select>
+                @if ($this->selectionInReview)
+                    <flux:callout color="amber" icon="exclamation-triangle" :heading="$this->selectionInReview.' activité(s) ont un TDR en cours de validation : le circuit se poursuivra avec la nouvelle direction.'" />
+                @endif
+                <div class="flex justify-end gap-2">
+                    <flux:modal.close><flux:button variant="ghost">Annuler</flux:button></flux:modal.close>
+                    <flux:button type="submit" variant="primary">Assigner</flux:button>
+                </div>
+            </form>
+        </flux:modal>
+    @endcan
 
     <flux:modal name="activity-form" class="w-full max-w-lg">
         <form wire:submit="save" class="space-y-5">
