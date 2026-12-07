@@ -1,0 +1,26 @@
+name: Déploiement sigpro.dev
+
+# À chaque push sur main, GitHub se connecte au serveur en SSH.
+# La clé DEPLOY_KEY est restreinte côté serveur (command="/root/sigpro/deploy.sh") :
+# elle ne peut que lancer le déploiement.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-sigpro-dev
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Déployer sur sigpro.dev.sigemen.com
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: root
+          key: ${{ secrets.DEPLOY_KEY }}
+          command_timeout: 20m
+          script: deploy
