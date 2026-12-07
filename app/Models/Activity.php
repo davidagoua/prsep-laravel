@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
@@ -67,6 +68,12 @@ class Activity extends Model
     public function fundingSource(): BelongsTo
     {
         return $this->belongsTo(FundingSource::class);
+    }
+
+    /** Localités d'exécution. */
+    public function localities(): BelongsToMany
+    {
+        return $this->belongsToMany(Locality::class)->withPivot('added_by')->withTimestamps()->orderBy('name');
     }
 
     public function budgetLines(): HasMany

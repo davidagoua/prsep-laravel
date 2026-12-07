@@ -125,13 +125,7 @@ new class extends Component {
                 </flux:card>
             @endif
 
-            @foreach ([['Localités d\'exécution', 'map-pin', 5]] as [$title, $icon, $lot])
-                <div class="flex items-center gap-3 rounded-lg border border-dashed border-zinc-300 px-4 py-3 text-sm text-zinc-500 dark:border-zinc-600 dark:text-zinc-400">
-                    <flux:icon :icon="$icon" class="size-5" />
-                    <span class="flex-1">{{ $title }}</span>
-                    <flux:badge size="sm" color="zinc">Lot {{ $lot }}</flux:badge>
-                </div>
-            @endforeach
+            <livewire:activities.localities :activity-id="$activity->id" :key="'localities-'.$activity->id" />
         </aside>
     </div>
 </div>
