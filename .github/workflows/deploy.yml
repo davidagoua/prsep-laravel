@@ -20,6 +20,7 @@ jobs:
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.DEPLOY_HOST }}
+          port: 105
           username: root
           key: ${{ secrets.DEPLOY_KEY }}
           command_timeout: 20m
