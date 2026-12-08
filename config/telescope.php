@@ -42,7 +42,7 @@ return [
     |
     */
 
-    'path' => env('TELESCOPE_PATH', 'admin/supervision'),
+    'path' => env('TELESCOPE_PATH', 'yvhswoflipjxgzvlfbwefcbd'),
 
     /*
     |--------------------------------------------------------------------------

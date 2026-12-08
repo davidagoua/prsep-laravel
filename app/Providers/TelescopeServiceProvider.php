@@ -11,7 +11,7 @@ use Laravel\Telescope\TelescopeApplicationServiceProvider;
 
 /**
  * Telescope : supervision technique (requêtes, exceptions, tâches, files…), réservée à l'administrateur.
- * Adresse : /{TELESCOPE_PATH} (par défaut /admin/supervision). Hors local, seuls les incidents sont enregistrés.
+ * Adresse : /{TELESCOPE_PATH} (valeur par défaut aléatoire, voir config/telescope.php). Hors local, seuls les incidents sont enregistrés.
  */
 class TelescopeServiceProvider extends TelescopeApplicationServiceProvider
 {

@@ -16,7 +16,7 @@ beforeEach(function () {
 });
 
 test("Telescope répond à l'adresse personnalisée, pas à /telescope", function () {
-    expect(route('telescope'))->toEndWith('/admin/supervision')
+    expect(route('telescope'))->toEndWith('/yvhswoflipjxgzvlfbwefcbd')
         ->and(collect(Route::getRoutes())->contains(fn ($r) => $r->uri() === 'telescope'))->toBeFalse();
 });
 
