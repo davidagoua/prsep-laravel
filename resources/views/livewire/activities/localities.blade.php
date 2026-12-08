@@ -13,6 +13,9 @@ new class extends Component {
 
     public string $search = '';
 
+    /** Localité modifiée (nom, rattachement, position) ; null pour un ajout. */
+    public ?int $editingId = null;
+
     // Nouvelle localité
     public string $name = '';
     public string $drena = '';
@@ -59,6 +62,20 @@ new class extends Component {
         Flux::modal('activity-locality')->show();
     }
 
+    public function edit(int $id): void
+    {
+        $this->authorize('editLocalities', $this->activity);
+        $locality = $this->localities->firstWhere('id', $id) ?? abort(404);
+        $this->resetForm();
+        $this->editingId = $locality->id;
+        $this->name = $locality->name;
+        $this->drena = (string) $locality->drena;
+        $this->sous_prefecture = (string) $locality->sous_prefecture;
+        $this->latitude = $locality->latitude !== null ? (string) $locality->latitude : '';
+        $this->longitude = $locality->longitude !== null ? (string) $locality->longitude : '';
+        Flux::modal('activity-locality')->show();
+    }
+
     public function attach(int $id): void
     {
         $this->authorize('editLocalities', $this->activity);
@@ -80,6 +97,15 @@ new class extends Component {
         ], attributes: ['name' => 'nom', 'sous_prefecture' => 'sous-préfecture']);
 
         $data = array_map(fn ($v) => is_string($v) ? (trim(preg_replace('/\s+/', ' ', $v)) ?: null) : $v, $data);
+
+        if ($this->editingId) {
+            // Localité partagée : la correction vaut pour toutes les activités qui y sont rattachées.
+            $locality = $this->localities->firstWhere('id', $this->editingId) ?? abort(404);
+            $locality->update($data);
+            $this->done("Localité « {$locality->name} » mise à jour.");
+
+            return;
+        }
 
         // Une localité déjà connue (même nom, DRENA et sous-préfecture) est réutilisée.
         $locality = Locality::query()
@@ -117,7 +143,7 @@ new class extends Component {
 
     private function resetForm(): void
     {
-        $this->reset('search', 'name', 'drena', 'sous_prefecture', 'latitude', 'longitude');
+        $this->reset('search', 'editingId', 'name', 'drena', 'sous_prefecture', 'latitude', 'longitude');
         $this->resetValidation();
     }
 }; ?>
@@ -137,19 +163,29 @@ new class extends Component {
             @foreach ($this->localities as $locality)
                 <li wire:key="loc-{{ $locality->id }}" class="flex items-start gap-2 py-2">
                     <div class="min-w-0 flex-1">
-                        <div class="font-medium">{{ $locality->name }}</div>
+                        <div class="font-medium">
+                            @if ($locality->hasCoordinates())
+                                <a href="{{ route('map', ['localite' => $locality->id]) }}" wire:navigate class="hover:text-prseb-navy-600 hover:underline dark:hover:text-prseb-navy-300" title="Voir sur la carte">{{ $locality->name }}</a>
+                            @else
+                                {{ $locality->name }}
+                            @endif
+                        </div>
                         @if ($locality->place() || $locality->hasCoordinates())
                             <div class="text-xs text-zinc-500 dark:text-zinc-400">
                                 {{ $locality->place() }}
                                 @if ($locality->hasCoordinates())
                                     {{ $locality->place() ? '·' : '' }}
-                                    <a href="https://www.openstreetmap.org/?mlat={{ $locality->latitude }}&mlon={{ $locality->longitude }}#map=13/{{ $locality->latitude }}/{{ $locality->longitude }}"
-                                        target="_blank" rel="noopener" class="text-prseb-navy-600 hover:underline dark:text-prseb-navy-300">{{ number_format($locality->latitude, 4, '.', '') }}, {{ number_format($locality->longitude, 4, '.', '') }}</a>
+                                    <span class="tabular-nums">{{ number_format($locality->latitude, 4, '.', '') }}, {{ number_format($locality->longitude, 4, '.', '') }}</span>
                                 @endif
                             </div>
                         @endif
+                        @if (! $locality->hasCoordinates())
+                            <div class="text-xs text-amber-600 dark:text-amber-400">Sans position : absente de la carte.</div>
+                        @endif
                     </div>
                     @can('editLocalities', $this->activity)
+                        <flux:button size="xs" variant="ghost" icon="pencil-square" wire:click="edit({{ $locality->id }})"
+                            :title="$locality->hasCoordinates() ? 'Modifier' : 'Placer sur la carte'" :aria-label="'Modifier '.$locality->name" />
                         <flux:button size="xs" variant="ghost" icon="x-mark" wire:click="detach({{ $locality->id }})"
                             wire:confirm="Retirer « {{ $locality->name }} » des localités de cette activité ?" :aria-label="'Retirer '.$locality->name" />
                     @endcan
@@ -162,11 +198,11 @@ new class extends Component {
         <flux:modal name="activity-locality" class="w-full max-w-lg">
             <div class="space-y-6">
                 <div>
-                    <flux:heading size="lg">Ajouter une localité d'exécution</flux:heading>
-                    <flux:text class="mt-1">Choisissez une localité déjà connue ou créez-la.</flux:text>
+                    <flux:heading size="lg">{{ $editingId ? 'Modifier la localité' : 'Ajouter une localité d\'exécution' }}</flux:heading>
+                    <flux:text class="mt-1">{{ $editingId ? 'La correction s\'applique à toutes les activités rattachées à cette localité.' : 'Choisissez une localité déjà connue ou créez-la.' }}</flux:text>
                 </div>
 
-                <div class="space-y-2">
+                <div @class(['space-y-2', 'hidden' => $editingId])>
                     <flux:input wire:model.live.debounce.300ms="search" icon="magnifying-glass" placeholder="Rechercher par nom, DRENA ou sous-préfecture…" label="Localité existante" />
                     @if ($this->results->isNotEmpty())
                         <ul class="divide-y divide-zinc-100 rounded-lg border border-zinc-200 text-sm dark:divide-zinc-700 dark:border-zinc-700">
@@ -185,7 +221,9 @@ new class extends Component {
                     @endif
                 </div>
 
-                <flux:separator text="ou nouvelle localité" />
+                @unless ($editingId)
+                    <flux:separator text="ou nouvelle localité" />
+                @endunless
 
                 <form wire:submit="create" class="space-y-4">
                     <flux:input wire:model="name" label="Nom" placeholder="Ex. Bouaké" required />
@@ -198,14 +236,26 @@ new class extends Component {
                             <option value="{{ $value }}"></option>
                         @endforeach
                     </datalist>
+                    <div x-data="localityPicker($wire)" class="space-y-2">
+                        <div class="flex items-center justify-between gap-2">
+                            <flux:label>Position sur la carte</flux:label>
+                            <flux:button size="xs" icon="map-pin" x-on:click="locate()" x-bind:disabled="locating">
+                                <span x-text="locating ? 'Localisation…' : 'Ma position actuelle'">Ma position actuelle</span>
+                            </flux:button>
+                        </div>
+                        <div wire:ignore>
+                            <div x-ref="map" class="h-56 w-full overflow-hidden rounded-lg border border-zinc-200 dark:border-zinc-700" role="application" aria-label="Carte : cliquez pour placer la localité"></div>
+                        </div>
+                        <p x-show="error" x-text="error" class="text-sm text-red-600"></p>
+                        <flux:text size="sm">Cliquez sur la carte ou faites glisser le repère. Sans position, la localité n'apparaît pas sur la page Carte.</flux:text>
+                    </div>
                     <div class="grid gap-4 sm:grid-cols-2">
                         <flux:input wire:model="latitude" label="Latitude" placeholder="Ex. 7.6899" inputmode="decimal" />
                         <flux:input wire:model="longitude" label="Longitude" placeholder="Ex. -5.0303" inputmode="decimal" />
                     </div>
-                    <flux:text size="sm">Coordonnées facultatives, en degrés décimaux.</flux:text>
                     <div class="flex justify-end gap-2">
                         <flux:modal.close><flux:button variant="ghost">Annuler</flux:button></flux:modal.close>
-                        <flux:button type="submit" variant="primary">Créer et ajouter</flux:button>
+                        <flux:button type="submit" variant="primary">{{ $editingId ? 'Enregistrer' : 'Créer et ajouter' }}</flux:button>
                     </div>
                 </form>
             </div>

@@ -1,11 +1,51 @@
 <?php
 
 use App\Geo\GeoServer;
+use App\Models\Activity;
+use App\Models\Locality;
+use App\Support\CurrentExercice;
 use Livewire\Attributes\Computed;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Title;
+use Livewire\Attributes\Url;
 use Livewire\Volt\Component;
 
 new #[Title('Carte')] class extends Component {
+    /** Localité à centrer à l'ouverture (lien depuis la fiche activité). */
+    #[Url(as: 'localite'), Locked]
+    public ?int $focus = null;
+
+    /**
+     * Localités placées sur la carte, avec les activités de l'exercice en cours que l'utilisateur peut voir.
+     *
+     * @return list<array{id: int, name: string, place: string, lat: float, lng: float, activities: list<array{code: ?string, label: string, direction: ?string, url: string}>}>
+     */
+    #[Computed]
+    public function localities(): array
+    {
+        $visible = Activity::visibleTo(auth()->user())->where('exercice_id', app(CurrentExercice::class)->id())->select('id');
+
+        return Locality::query()
+            ->whereNotNull('latitude')->whereNotNull('longitude')
+            ->whereHas('activities', fn ($q) => $q->whereIn('activities.id', $visible))
+            ->with(['activities' => fn ($q) => $q->whereIn('activities.id', $visible)->with('direction:id,code')->orderBy('code')])
+            ->orderBy('name')
+            ->get()
+            ->map(fn (Locality $l) => [
+                'id' => $l->id,
+                'name' => $l->name,
+                'place' => $l->place(),
+                'lat' => $l->latitude,
+                'lng' => $l->longitude,
+                'activities' => $l->activities->map(fn (Activity $a) => [
+                    'code' => $a->code,
+                    'label' => $a->label,
+                    'direction' => $a->direction?->code,
+                    'url' => route('activities.show', $a),
+                ])->all(),
+            ])->all();
+    }
+
     /** Couches publiées, ou null si GeoServer ne répond pas. */
     #[Computed]
     public function layers(): ?array
@@ -25,6 +65,8 @@ new #[Title('Carte')] class extends Component {
             'wmsUrl' => app(GeoServer::class)->publicWmsUrl(),
             'featureInfoUrl' => route('map.feature-info'),
             'layers' => $this->layers ?? [],
+            'localities' => $this->localities,
+            'focus' => $this->focus,
             // Côte d'Ivoire.
             'center' => [7.54, -5.55],
             'zoom' => 7,
@@ -48,12 +90,12 @@ new #[Title('Carte')] class extends Component {
     @elseif ($this->layers === [])
         <flux:callout color="blue" icon="information-circle">
             <flux:callout.heading>Aucune couche publiée pour l'instant</flux:callout.heading>
-            <flux:callout.text>Les DRENA, localités et autres couches apparaîtront ici dès leur publication dans GeoServer, sans autre réglage.</flux:callout.text>
+            <flux:callout.text>Les couches GeoServer (DRENA…) apparaîtront ici dès leur publication, sans autre réglage. Les localités des activités sont affichées dès qu'elles ont une position.</flux:callout.text>
         </flux:callout>
     @endif
 
     {{-- wire:ignore : Leaflet gère lui-même le contenu de la carte. --}}
-    <div wire:key="map-{{ md5(json_encode($this->layers)) }}" wire:ignore x-data="sigproMap(@js($this->config()))"
+    <div wire:key="map-{{ md5(json_encode([$this->layers, $this->localities])) }}" wire:ignore x-data="sigproMap(@js($this->config()))"
         class="relative grid min-h-[70vh] overflow-hidden rounded-xl border border-zinc-200 bg-white lg:grid-cols-[1fr_280px] dark:border-zinc-700 dark:bg-zinc-800">
         <div x-ref="map" class="min-h-[60vh] lg:min-h-full" role="application" aria-label="Carte"></div>
 
@@ -64,6 +106,18 @@ new #[Title('Carte')] class extends Component {
                     <button type="button" x-on:click="setBase('plan')" :class="base === 'plan' ? 'bg-prseb-navy-600 text-white' : 'bg-zinc-100 dark:bg-zinc-700'" class="rounded-md px-3 py-1">Plan</button>
                     <button type="button" x-on:click="setBase('clair')" :class="base === 'clair' ? 'bg-prseb-navy-600 text-white' : 'bg-zinc-100 dark:bg-zinc-700'" class="rounded-md px-3 py-1">Clair</button>
                     <button type="button" x-on:click="fullscreen()" class="ms-auto rounded-md bg-zinc-100 px-2 py-1 dark:bg-zinc-700" title="Plein écran" aria-label="Plein écran">⛶</button>
+                </div>
+            </div>
+
+            <div>
+                <div class="mb-2 text-xs font-medium uppercase tracking-wide text-zinc-500">Activités</div>
+                <div class="flex items-start gap-2">
+                    <input type="checkbox" id="layer-localities" class="mt-0.5 accent-[var(--color-prseb-navy-600)]" :checked="localitiesVisible" x-on:change="toggleLocalities()">
+                    <label for="layer-localities" class="flex-1 cursor-pointer leading-tight">
+                        <span class="font-medium">Localités d'exécution</span>
+                        <span class="block text-xs text-zinc-500" x-text="localityCount ? localityCount + ' localité(s) de l’exercice en cours' : 'Aucune localité placée pour l’exercice en cours'"></span>
+                    </label>
+                    <button type="button" x-show="localityCount" x-on:click="zoomToLocalities()" class="text-xs text-prseb-navy-600 hover:underline dark:text-prseb-navy-300">Centrer</button>
                 </div>
             </div>
 

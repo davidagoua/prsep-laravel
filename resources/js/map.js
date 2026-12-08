@@ -1,9 +1,15 @@
+import { pinIcon } from './locality-picker';
+
+const escape = (value) => String(value ?? '—').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
 /**
- * Carte SIGPRO : fonds de carte, couches publiées par GeoServer (WMS) et informations au clic.
- * Leaflet est chargé à la demande, seulement sur la page Carte.
+ * Carte SIGPRO : fonds de carte, localités d'exécution des activités, couches publiées par GeoServer (WMS)
+ * et informations au clic. Leaflet est chargé à la demande, seulement sur la page Carte.
  */
 export default (config) => ({
     layers: config.layers.map((layer) => ({ ...layer, visible: false, opacity: 0.8 })),
+    localitiesVisible: true,
+    localityCount: config.localities.length,
     base: 'plan',
     loading: false,
     error: null,
@@ -36,6 +42,24 @@ export default (config) => ({
         // Les premières couches publiées sont affichées d'emblée.
         this.layers.slice(0, 2).forEach((layer) => this.toggle(layer, true));
 
+        // Localités d'exécution, au-dessus des couches WMS.
+        this.localities = L.featureGroup();
+        this.markers = {};
+        config.localities.forEach((locality) => {
+            this.markers[locality.id] = L.marker([locality.lat, locality.lng], { icon: pinIcon(L), title: locality.name })
+                .bindPopup(this.localityPopup(locality), { maxWidth: 360, maxHeight: 320 })
+                .addTo(this.localities);
+        });
+        this.localities.addTo(this.map);
+
+        const focused = this.markers[config.focus];
+        if (focused) {
+            this.map.setView(focused.getLatLng(), 12);
+            focused.openPopup();
+        } else if (this.localityCount && ! this.layers.length) {
+            this.zoomToLocalities();
+        }
+
         this.map.on('click', (event) => this.identify(event));
         // La carte est dans une grille : recalcul de sa taille une fois affichée.
         setTimeout(() => this.map.invalidateSize(), 50);
@@ -50,6 +74,28 @@ export default (config) => ({
     toggle(layer, force = null) {
         layer.visible = force ?? ! layer.visible;
         layer.visible ? this.wms[layer.name].addTo(this.map) : this.map.removeLayer(this.wms[layer.name]);
+    },
+
+    toggleLocalities() {
+        this.localitiesVisible = ! this.localitiesVisible;
+        this.localitiesVisible ? this.localities.addTo(this.map) : this.map.removeLayer(this.localities);
+    },
+
+    zoomToLocalities() {
+        if (! this.localityCount) return;
+        if (! this.localitiesVisible) this.toggleLocalities();
+        this.map.fitBounds(this.localities.getBounds().pad(0.2), { maxZoom: 12 });
+    },
+
+    localityPopup(locality) {
+        const items = locality.activities.map((a) => `<li style="margin-top:4px"><a href="${escape(a.url)}" style="color:#1d3d6f;text-decoration:underline">`
+            + `${a.code ? `<span style="font-family:monospace;font-size:11px">${escape(a.code)}</span> ` : ''}${escape(a.label)}</a>`
+            + `${a.direction ? ` <span style="color:#71717a">· ${escape(a.direction)}</span>` : ''}</li>`).join('');
+
+        return `<div style="font-weight:600">${escape(locality.name)}</div>`
+            + `${locality.place ? `<div style="color:#71717a;font-size:12px">${escape(locality.place)}</div>` : ''}`
+            + `<div style="margin-top:6px;font-size:12px;color:#71717a">${locality.activities.length} activité(s)</div>`
+            + `<ul style="font-size:12px;padding-left:0;list-style:none">${items}</ul>`;
     },
 
     setOpacity(layer) {
@@ -97,7 +143,6 @@ export default (config) => ({
     },
 
     popup(features) {
-        const escape = (value) => String(value ?? '—').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
         const title = (name) => this.layers.find((l) => l.name.endsWith(':' + name) || l.name === name)?.title ?? name;
 
         return features.map((f) => {
