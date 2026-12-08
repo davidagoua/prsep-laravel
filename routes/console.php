@@ -12,3 +12,6 @@ Schedule::command('sigpro:relances')
 Schedule::command('sigpro:purger-imports')->dailyAt('02:00')->timezone('Africa/Abidjan');
 
 Schedule::command('queue:prune-failed', ['--hours' => 24 * 30])->weekly();
+
+// Telescope : entrées conservées 48 h.
+Schedule::command('telescope:prune', ['--hours' => 48])->dailyAt('03:00')->timezone('Africa/Abidjan');

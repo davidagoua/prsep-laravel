@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Enums\Role;
 use App\Models\Tdr;
 use App\Models\User;
+use Illuminate\Support\Facades\Route;
 
 /**
  * Menu principal. Chaque entrée déclare les rôles qui la voient, ou le droit (`can`) qui l'ouvre ;
@@ -61,6 +62,7 @@ class Navigation
                     self::item('Circuits de validation', 'arrows-right-left', [Role::Admin], route: 'admin.circuits', active: 'admin.circuits*'),
                     self::item('Rôles et droits', 'shield-check', [Role::Admin], route: 'admin.roles', active: 'admin.roles*'),
                     self::item('Import du PTBA', 'arrow-up-tray', [Role::Admin], route: 'ptba.import', active: 'ptba.*'),
+                    self::item('Supervision technique', 'cpu-chip', [Role::Admin], route: 'telescope', external: true),
                 ],
             ],
         ];
@@ -68,7 +70,8 @@ class Navigation
         return collect($groups)
             ->map(function (array $group) use ($user) {
                 $group['items'] = collect($group['items'])
-                    ->filter(fn (array $item) => $user->hasAppRole(...$item['roles']) && (! $item['can'] || $user->can($item['can'])))
+                    ->filter(fn (array $item) => $user->hasAppRole(...$item['roles']) && (! $item['can'] || $user->can($item['can']))
+                        && (! $item['route'] || Route::has($item['route'])))
                     ->map(fn (array $item) => collect($item)->except(['roles', 'can'])->all())
                     ->values()
                     ->all();
@@ -83,7 +86,7 @@ class Navigation
     /**
      * @param  list<Role>  $roles
      */
-    private static function item(string $label, string $icon, array $roles, ?string $route = null, ?string $active = null, ?int $lot = null, int $badge = 0, ?string $can = null): array
+    private static function item(string $label, string $icon, array $roles, ?string $route = null, ?string $active = null, ?int $lot = null, int $badge = 0, ?string $can = null, bool $external = false): array
     {
         return [
             'label' => $label,
@@ -94,6 +97,8 @@ class Navigation
             'lot' => $lot,
             'badge' => $badge,
             'can' => $can,
+            // Application à part (Telescope) : chargement complet, sans wire:navigate.
+            'external' => $external,
         ];
     }
 }

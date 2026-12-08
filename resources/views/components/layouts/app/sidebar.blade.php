@@ -39,6 +39,10 @@
                                     title="Disponible au lot {{ $item['lot'] }}">
                                     {{ $item['label'] }}
                                 </flux:navlist.item>
+                            @elseif ($item['external'])
+                                <flux:navlist.item :icon="$item['icon']" :href="route($item['route'])" target="_blank">
+                                    {{ $item['label'] }}
+                                </flux:navlist.item>
                             @else
                                 <flux:navlist.item :icon="$item['icon']" :href="route($item['route'])"
                                     :badge="$item['badge'] ?: null" badge-color="orange"
